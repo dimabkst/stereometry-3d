@@ -6,6 +6,7 @@ import { dowelLength, plugHeight, type RoundConnectorPlan } from '../connectors/
 import { type TwistPlan, twistTrialDimensions } from '../connectors/twist.ts';
 import { GeometryError } from '../errors.ts';
 import type { ConnectorPlan, GeneratedModel } from '../model.ts';
+import type { SectionPlateGeometry } from '../plate.ts';
 import { ballRadiusMm } from '../shapes/ball.ts';
 import { type BaseShape, baseSidesMm } from '../shapes/base.ts';
 import { boxEdgeLengthsMm } from '../shapes/box.ts';
@@ -248,19 +249,28 @@ function connectorSettings(model: GeneratedModel) {
   };
 }
 
-/** A section plate's outline as built; its thickness and margin are among the section's settings. */
+/**
+ * A section plate's outline as built; its thickness and margin are among the section's settings. Beside a second plane, that
+ * plane's own plate too: the section polygon there differs.
+ */
 function plateDimensions(model: GeneratedModel) {
   const plate = model.section?.plate;
   if (plate === undefined) return undefined;
+  // As built: where the solid's base cuts the plate off, smaller than the outline grown by the margin.
+  const outline = ({ extent, cornerRadius, corners }: SectionPlateGeometry) => ({
+    ...(corners === undefined ? {} : { outlineShape: 'the section polygon grown by the margin, its corners rounded' }),
+    outlineLengthMm: extent.u.max - extent.u.min,
+    outlineWidthMm: extent.v.max - extent.v.min,
+    cornerRadiusMm: cornerRadius,
+  });
+  const upper = model.section?.secondInterface?.plate;
   return {
     conventions: {
       outlineLengthMm:
         'along the cut frame’s u, the dovetail’s sliding axis: +Y on a cut parallel to the base, +Z on a vertical one, uphill on an oblique one',
     },
-    // As built: where the solid's base cuts the plate off, smaller than the outline grown by the margin.
-    outlineLengthMm: plate.extent.u.max - plate.extent.u.min,
-    outlineWidthMm: plate.extent.v.max - plate.extent.v.min,
-    cornerRadiusMm: plate.cornerRadius,
+    ...outline(plate),
+    ...(upper === undefined ? {} : { atUpperPlane: outline(upper) }),
   };
 }
 

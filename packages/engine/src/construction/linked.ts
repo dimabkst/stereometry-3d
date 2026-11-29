@@ -3,7 +3,7 @@
  * which they are the conditions, the first plane's normal its reference; and the closing plane through the other generatrices.
  */
 import type { ConstructionState, Helper, Pose } from './elements.ts';
-import { namedPoints } from './elements.ts';
+import { generatrixThrough, namedPoints } from './elements.ts';
 import { resolve } from './solve.ts';
 import { cross, DEG, dot, length, minus, rotated, times, unit, type Vec } from './vector.ts';
 
@@ -16,6 +16,12 @@ export function sharedGeneratorOf(state: ConstructionState): Extract<Helper, { k
     if (helper?.kind === 'generator') return helper;
   }
   return undefined;
+}
+
+/** The generatrix's lower end A, whichever of its ends it was made through. */
+function generatrixStart(state: ConstructionState, generator: Extract<Helper, { kind: 'generator' }>): Vec | undefined {
+  const through = namedPoints(state).find((point) => point.id === generator.through)?.at;
+  return through === undefined ? undefined : generatrixThrough(state.solid, through)?.lower;
 }
 
 /**
@@ -73,7 +79,7 @@ export function addLinkedSection<S extends ConstructionState>(state: S, conditio
   const axis = state.solid.cylinder?.axis;
   const resolution = resolve(state);
   if (generator === undefined || axis === undefined || resolution.status !== 'solved') return undefined;
-  const start = namedPoints(state).find((point) => point.id === generator.through)?.at;
+  const start = generatrixStart(state, generator);
   if (start === undefined) return undefined;
   const normal = unit(rotated(resolution.pose.normal, unit(axis), 60 * DEG));
   return {
@@ -121,7 +127,7 @@ export function linkedConstructionOf(state: ConstructionState): LinkedConstructi
   const view = sectionView(state, 1);
   const axis = state.solid.cylinder?.axis;
   if (generator === undefined || view === undefined || axis === undefined || state.linked === undefined) return undefined;
-  const start = namedPoints(state).find((point) => point.id === generator.through)?.at;
+  const start = generatrixStart(state, generator);
   if (start === undefined) return undefined;
   const [first, second] = [resolve(state), resolve(view)];
   const poses: [Pose, Pose] = [

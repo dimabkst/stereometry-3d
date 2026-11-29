@@ -10,12 +10,14 @@ import {
   builderExport,
   collectErrors,
   expectOnPlane,
+  figureField,
   modelViewer,
   openAllSections,
   openSection,
   previewViewport,
   selectSolid,
   shapeSelect,
+  shown,
   startBuilder,
   vertexOnScreen,
 } from './helpers.ts';
@@ -24,7 +26,7 @@ type Vec3 = readonly [number, number, number];
 const along = (p: Vec3, q: Vec3, m: number, n: number): Vec3 =>
   [0, 1, 2].map((i) => (p[i] as number) + (m / (m + n)) * ((q[i] as number) - (p[i] as number))) as unknown as Vec3;
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
-const status = (page: Page) => page.locator('[id$="-builder-status"]').first();
+const status = (page: Page) => shown(page, page.locator('[id$="-builder-status"]').first());
 const through = (page: Page) => page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
 const contains = (page: Page) => page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
 
@@ -71,36 +73,40 @@ const shownSection = (page: Page) =>
     };
   });
 
-const separation = (page: Page) => page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
+const separation = (page: Page) => shown(page, page.getByRole('checkbox', { name: 'Розсунути частини', exact: true }));
 const addSecond = (page: Page) => page.getByRole('button', { name: 'Додати паралельний переріз', exact: true });
 
 /** A valid construction: its section on screen, outlined while the construction is open, and every action that needs it. */
 async function expectSection(page: Page, open = true): Promise<void> {
   await expectLoaded(page);
-  await expect(status(page)).not.toHaveAttribute('role', 'alert');
+  await expect(await status(page)).not.toHaveAttribute('role', 'alert');
   await expect.poll(async () => (await shownSection(page)).cut).toBe(true);
   if (open) await expect.poll(async () => (await shownSection(page)).outline).toBe(true);
   await expect(partsButton(page)).toBeEnabled();
   await expect(addSecond(page)).toBeEnabled();
-  await expect(separation(page)).toBeEnabled();
+  // The separation is set aside while elements are chosen on the model, offered again after «Готово».
+  if (await page.getByRole('button', { name: 'Готово' }).isVisible())
+    await expect(page.getByRole('checkbox', { name: 'Розсунути частини', exact: true })).toHaveCount(0);
+  else await expect(await separation(page)).toBeEnabled();
 }
 
-/** A construction that gives a face: said in the status, the plain solid with the point on it, and nothing to export. */
+/**
+ * A construction that gives a face: said in the status and once among the problems beside the preview, which keeps the last
+ * valid model on screen, as for any parameters that make none; nothing to export or to add a second plane to.
+ */
 async function expectFaceDraft(page: Page, face: string): Promise<void> {
-  await expect(status(page)).toContainText(`збігається з гранню ${face}`);
-  await expectLoaded(page);
-  await expect(page.getByText('Модель не оновлено')).toHaveCount(0);
-  await expect.poll(async () => (await shownSection(page)).cut).toBe(false);
-  expect(await shownSection(page)).toMatchObject({ outline: false, point: true });
+  await expect(await status(page)).toContainText(`збігається з гранню ${face}`);
+  const problems = page.getByRole('status', { name: 'Проблеми моделі' });
+  await expect(problems).toContainText('Переріз не визначено');
+  await expect(problems).toContainText(`збігається з гранню ${face}`);
+  await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
   await expect(page.getByRole('button', { name: /^Завантажити частини|^Завантажити 3MF/ })).toBeDisabled();
   await expect(addSecond(page)).toBeDisabled();
-  await expect(separation(page)).toBeDisabled();
-  expect((await look(page)).alpha).toBeLessThan(0.5);
 }
 
 /** The point's ratio changed in place, its condition following it. */
 async function editRatio(page: Page, first: string, second: string): Promise<void> {
-  await page.locator('li[data-point]').first().getByRole('button', { name: 'Змінити' }).click();
+  await (await shown(page, page.locator('li[data-point]'))).first().getByRole('button', { name: 'Змінити' }).click();
   await page.getByRole('radio', { name: 'За відношенням' }).check();
   await page.locator('[id$="-builder-ratio-first"]').fill(first);
   await page.locator('[id$="-builder-ratio-second"]').fill(second);
@@ -117,15 +123,15 @@ test('cube: AB₁ picked on the model and M on DD₁ by ratio, the same as by na
   const errors = collectErrors(page);
   await start(page);
   // AB₁ by «Діагональ»: a short click picks A; a drag only turns the camera and picks nothing.
-  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
   await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'A')) as [number, number]));
-  await expect(page.getByText(/перша —\s+A\./)).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
   const c = await vertexOnScreen(page, 'C');
   await page.mouse.move(c.x, c.y);
   await page.mouse.down();
   await page.mouse.move(c.x + 60, c.y + 15, { steps: 6 });
   await page.mouse.up();
-  await expect(page.getByText(/перша —\s+A\./)).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
   await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'B1')) as [number, number]));
   await expect(page.locator('#cube-builder-element-list')).toHaveValue('s:A-B1');
   await contains(page);
@@ -141,7 +147,7 @@ test('cube: AB₁ picked on the model and M on DD₁ by ratio, the same as by na
   expect(switched.theta).toBeCloseTo(constructing.theta, 6);
   expect(switched.phi).toBeCloseTo(constructing.phi, 6);
   // Done: the solid as usual again.
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   await expect.poll(async () => (await look(page)).alpha).toBe(1);
   const picked = await builderExport(page);
   expect(picked.names).toEqual(['cube-part-1', 'cube-part-2']);
@@ -180,7 +186,7 @@ for (const shape of ['Куб', 'Прямокутний паралелепіпе�
     // D: A₁D₁ again, with M at the midpoint of BB₁: a section through the interior.
     await replaceSegment(page, 's:A1-D1');
     await expectFaceDraft(page, 'DAA₁D₁');
-    await page.locator('li[data-point]').first().getByRole('button', { name: 'Змінити' }).click();
+    await (await shown(page, page.locator('li[data-point]'))).first().getByRole('button', { name: 'Змінити' }).click();
     await page.locator('[id$="-builder-point-edge"]').selectOption('B-B1');
     await page.getByRole('button', { name: 'Зберегти точку' }).click();
     await expectSection(page);
@@ -198,7 +204,7 @@ test('the ratio’s arrows step each part by 1, keep fractions and the field ope
   const errors = collectErrors(page);
   await start(page);
   await builderCondition(page, 's:A-B1', 'Містить відрізок');
-  await page.getByRole('button', { name: 'Точка на ребрі', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Точка на ребрі', exact: true }))).click();
   await page.locator('#cube-builder-point-edge').selectOption('D-D1');
   await page.getByRole('radio', { name: 'За відношенням' }).check();
   const first = page.locator('#cube-builder-ratio-first');
@@ -214,7 +220,7 @@ test('the ratio’s arrows step each part by 1, keep fractions and the field ope
   const file = await builderExport(page);
   expectOnPlane(file.plane, { M: along(file.v.D as Vec3, file.v.D1 as Vec3, 1, 2) });
   // Changing it again: a typed fraction steps by a whole 1, as typed; down to 0 : 1 and no further.
-  await page.locator('li[data-point]').first().getByRole('button', { name: 'Змінити' }).click();
+  await (await shown(page, page.locator('li[data-point]'))).first().getByRole('button', { name: 'Змінити' }).click();
   await first.fill('1,5');
   await arrow('DM', 'збільшити').click();
   await expect(first).toHaveValue('2,5');
@@ -238,28 +244,29 @@ test('a ratio not valid, M on the segment’s line and a part too thin are each 
   await start(page);
   await builderCondition(page, 's:A-B1', 'Містить відрізок');
   // A typed ratio that is no number: refused beside the tool, the model as it was.
-  await page.getByRole('button', { name: 'Точка на ребрі', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Точка на ребрі', exact: true }))).click();
   await page.locator('#cube-builder-point-edge').selectOption('D-A');
   await page.getByRole('button', { name: 'Поміняти кінці' }).click();
   await page.getByRole('radio', { name: 'За відношенням' }).check();
   await page.locator('#cube-builder-ratio-first').fill('abc');
   await page.getByRole('button', { name: 'Додати точку' }).click();
-  await expect(page.getByText('Введіть обидві частини відношення числами, наприклад 1 і 2.')).toBeVisible();
-  await expect(page.getByText('Модель не оновлено')).toHaveCount(0);
+  await expect(page.getByText('Введіть обидві частини відношення числами, наприклад 1 і 2.').first()).toBeVisible();
+  // Said beside the builder and among the problems, never as a message over the model.
+  await expect(page.locator('.viewport-status')).toHaveCount(0);
   // 0 : 1 puts M at A, on AB₁: the plane still turns about AB₁, said, with nothing hidden chosen for it.
   await page.locator('#cube-builder-ratio-first').fill('0');
   await page.getByRole('button', { name: 'Додати точку' }).click();
   await through(page);
-  await expect(status(page)).toContainText('обертання навколо прямої');
+  await expect(await status(page)).toContainText('обертання навколо прямої');
   // 1 : 0, M at D: the plane AB₁D cuts the cube.
-  await page.locator('li[data-point]').first().getByRole('button', { name: 'Змінити' }).click();
+  await (await shown(page, page.locator('li[data-point]'))).first().getByRole('button', { name: 'Змінити' }).click();
   await page.locator('#cube-builder-ratio-first').fill('1');
   await page.locator('#cube-builder-ratio-second').fill('0');
   await page.getByRole('button', { name: 'Зберегти точку' }).click();
   await expectSection(page);
   // B₁D₁ with M near A₁ cuts off a corner too thin to print: said beside the builder; a usable ratio restores the parts.
   await replaceSegment(page, 's:B1-D1');
-  await page.locator('li[data-point]').first().getByRole('button', { name: 'Змінити' }).click();
+  await (await shown(page, page.locator('li[data-point]'))).first().getByRole('button', { name: 'Змінити' }).click();
   await page.locator('#cube-builder-point-edge').selectOption('A-A1');
   await page.locator('#cube-builder-ratio-first').fill('99');
   await page.locator('#cube-builder-ratio-second').fill('1');
@@ -274,13 +281,13 @@ test('a ratio not valid, M on the segment’s line and a part too thin are each 
 test('a diagonal’s second vertex on an edge is refused with a reason, and the first stays', async ({ page }) => {
   const errors = collectErrors(page);
   await start(page);
-  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
   await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'A')) as [number, number]));
-  await expect(page.getByText(/перша —\s+A\./)).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
   // B with A is an edge, not a diagonal.
   await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'B')) as [number, number]));
-  await expect(page.getByText('AB — ребро куба, а не діагональ.')).toBeVisible();
-  await expect(page.getByText(/перша —\s+A\./)).toBeVisible();
+  await expect(page.getByText('AB — ребро куба, а не діагональ.').first()).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
   await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'C')) as [number, number]));
   await expect(page.locator('#cube-builder-element-list')).toHaveValue('s:A-C');
   expect(errors).toEqual([]);
@@ -292,10 +299,10 @@ test('a valid construction keeps its second plane, connector, separation and par
   await builderCondition(page, 's:A-B1', 'Містить відрізок');
   await builderEdgePoint(page, 'D-D1', 'D');
   await through(page);
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   await expectSection(page, false);
   await openSection(page, 'Кріплення');
-  await page.getByLabel('Тип кріплення', { exact: true }).selectOption({ label: 'Знімні штифти' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Знімні штифти' });
   await expectSection(page, false);
   const joined = await builderExport(page);
   expect(joined.names).toEqual(['cuboid-part-1', 'cuboid-part-2', 'cuboid-dowel-1']);
@@ -306,8 +313,8 @@ test('a valid construction keeps its second plane, connector, separation and par
   await replaceSegment(page, 's:A-B1');
   // Picking was ended by «Готово»: no outline over the model.
   await expectSection(page, false);
-  await expect(page.getByLabel('Тип кріплення', { exact: true })).toHaveValue('dowel');
-  await addSecond(page).click();
+  await expect(await figureField(page, 'Тип кріплення')).toHaveValue('dowel');
+  await (await shown(page, addSecond(page))).click();
   await expectLoaded(page);
   await expect(partsButton(page)).toBeEnabled({ timeout: 30_000 });
   expect(errors).toEqual([]);
@@ -325,7 +332,8 @@ test('a new shape of the solid keeps the segment, M and its ratio, also while th
   await expectFaceDraft(page, 'DAA₁D₁');
   await expect(page.locator('[data-condition]')).toHaveText([/DM : MD₁ = 1 : 2/, /Містить ребро A₁D₁/]);
   await replaceSegment(page, 's:A-B1');
-  await expectSection(page);
+  // The width was changed on the figure's screen, which ended the picking: no outline over the model.
+  await expectSection(page, false);
   const file = await builderExport(page);
   expect(file.shape).toMatchObject({ widthRatio: 1.6 });
   expectOnPlane(file.plane, { A: file.v.A as Vec3, B1: file.v.B1 as Vec3, M: along(file.v.D as Vec3, file.v.D1 as Vec3, 1, 2) });
@@ -432,7 +440,7 @@ test('every frame of an edit shows the translucent solid with its labels, and M 
   await expectSection(page);
   // A face, then a section again.
   await replaceSegment(page, 's:A1-D1');
-  await expect(status(page)).toContainText('збігається з гранню');
+  await expect(await status(page)).toContainText('збігається з гранню');
   await replaceSegment(page, 's:A-B1');
   await editRatio(page, '1', '4');
   await expectSection(page);
@@ -503,17 +511,23 @@ test('labels stay above the construction, beside their vertices, also behind the
   }
 });
 
-test('setting the parts apart ends the construction, which reassembles them while it is open', async ({ page }) => {
+test('the parts apart while the construction is open: assembled and the switch set aside, both as they were after «Готово»', async ({
+  page,
+}) => {
   const errors = collectErrors(page);
   await start(page, 'Прямокутний паралелепіпед');
   await builderCondition(page, 'f:ABCD', 'Паралельна грані');
-  await expect(separation(page)).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Розсунути частини', exact: true })).toHaveCount(0);
   await expect.poll(async () => (await look(page)).alpha).toBeLessThan(0.5);
-  // The switch stays as the user set it; the construction shows the assembled solid meanwhile.
-  await separation(page).uncheck();
-  await separation(page).check();
-  await expect(page.getByRole('button', { name: 'Обирати на моделі' })).toBeVisible();
+  await (await shown(page, page.getByRole('button', { name: 'Готово' }))).click();
+  // The switch as the user set it, the parts apart once the construction is done.
+  await expect(await separation(page)).toBeChecked();
   await expect.poll(async () => (await look(page)).alpha).toBe(1);
+  await (await shown(page, page.getByRole('button', { name: 'Обирати на моделі' }))).click();
+  await expect(page.getByRole('checkbox', { name: 'Розсунути частини', exact: true })).toHaveCount(0);
+  await expect.poll(async () => (await look(page)).alpha).toBeLessThan(0.5);
+  await (await shown(page, page.getByRole('button', { name: 'Готово' }))).click();
+  await expect(await separation(page)).toBeChecked();
   expect(errors).toEqual([]);
 });
 
@@ -526,11 +540,11 @@ test.describe('on a phone', () => {
     const options = await page.locator('#parallelepiped-builder-element-list option').allTextContents();
     expect(options).toContain('Діагональ грані AB₁');
     expect(options.filter((option) => option.startsWith('Ребро')).length).toBe(12);
-    await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
     await page.touchscreen.tap(...(Object.values(await vertexOnScreen(page, 'A')) as [number, number]));
     await page.touchscreen.tap(...(Object.values(await vertexOnScreen(page, 'B1')) as [number, number]));
     await expect(page.locator('#parallelepiped-builder-element-list')).toHaveValue('s:A-B1');
-    await page.getByRole('button', { name: 'Точка на ребрі', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Точка на ребрі', exact: true }))).click();
     await page.locator('#parallelepiped-builder-point-edge').selectOption('C-C1');
     await page.getByRole('radio', { name: 'За відношенням' }).check();
     const up = page.getByRole('button', { name: 'MC₁: збільшити на 1', exact: true });

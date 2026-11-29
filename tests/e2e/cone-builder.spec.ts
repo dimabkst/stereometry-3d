@@ -10,11 +10,13 @@ import { findMeshDefects, measureMesh } from '../../packages/engine/src/mesh.ts'
 import {
   builderCondition,
   collectErrors,
+  figureField,
   hasNoHorizontalOverflow,
   openAllSections,
   openSection,
   previewViewport,
   shapeSelect,
+  shown,
   startBuilder,
 } from './helpers.ts';
 
@@ -24,8 +26,8 @@ const TESSELLATION_SHARE = 1e-2;
 // The smaller part through S and a chord at R/2 from O: the base's segment over its circle, 1/3 − √3/(4π).
 const SEGMENT_SHARE = 1 / 3 - Math.sqrt(3) / (4 * Math.PI);
 
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
-const status = (page: Page) => page.locator(`#${ID}-status`);
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
+const status = (page: Page) => shown(page, page.locator(`#${ID}-status`));
 const anyDownload = (page: Page) => page.getByRole('button', { name: /^Завантажити (частини · )?3MF$/ });
 const sorted = (values: readonly number[]) => [...values].sort((a, b) => a - b);
 
@@ -35,20 +37,20 @@ async function openCone(page: Page, offset?: string): Promise<void> {
   await openAllSections(page);
   if (offset !== undefined) {
     await openSection(page, 'Нахил');
-    await entry(page, 'Зміщення вершини').fill(offset);
+    await (await entry(page, 'Зміщення вершини')).fill(offset);
   }
   await startBuilder(page);
   await openAllSections(page);
 }
 
 async function rimPoint(page: Page, angle: string): Promise<void> {
-  await page.getByRole('button', { name: 'Точка на колі основи', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Точка на колі основи', exact: true }))).click();
   await page.locator(`#${ID}-azimuth`).fill(angle);
   await page.getByRole('button', { name: 'Поставити точку', exact: true }).click();
 }
 
 async function chord(page: Page, from: string, to: string): Promise<void> {
-  await page.getByRole('button', { name: 'Хорда чи відрізок', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Хорда чи відрізок', exact: true }))).click();
   await page.locator(`#${ID}-chord-from`).selectOption({ label: from });
   await page.locator(`#${ID}-chord-to`).selectOption({ label: to });
   await page.getByRole('button', { name: 'Побудувати відрізок', exact: true }).click();
@@ -74,8 +76,8 @@ async function exported(page: Page) {
 test('starts parallel to the base halfway up, a pose; S and O, the segment SO and the base plane to choose', async ({ page }) => {
   const errors = collectErrors(page);
   await openCone(page);
-  await expect(entry(page, 'Тип перерізу')).toHaveCount(0);
-  await expect(entry(page, 'Від основи')).toHaveValue('50');
+  await expect(page.getByLabel('Тип перерізу', { exact: true })).toHaveCount(0);
+  await expect(await entry(page, 'Від основи')).toHaveValue('50');
   expect(await page.locator(`#${ID}-element-list option`).allTextContents()).toEqual([
     'Не вибрано',
     'Точка S (вершина конуса)',
@@ -103,7 +105,7 @@ for (const [name, offset] of [
       ['50', 1 / 8],
       [String(Math.round((100 / 3) * 1e6) / 1e6).replace('.', ','), 8 / 27],
     ] as const) {
-      await entry(page, 'Від основи').fill(t);
+      await (await entry(page, 'Від основи')).fill(t);
       await expect(page.locator('svg.overlay polygon.section')).toHaveCount(1);
       const file = await exported(page);
       expect(file.section.type).toBe('parallel-to-bases');
@@ -114,12 +116,12 @@ for (const [name, offset] of [
   test(`B: ${name}: through S and a base diameter is axial: two equal parts`, async ({ page }) => {
     await openCone(page, offset);
     await rimPoint(page, '90');
-    await page.getByRole('button', { name: 'Діаметр основи', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Діаметр основи', exact: true }))).click();
     await page.locator(`#${ID}-diameter-through`).selectOption({ label: 'A' });
     await page.getByRole('button', { name: 'Побудувати діаметр', exact: true }).click();
     await builderCondition(page, 'p:apex', 'Площина проходить через точку');
     await builderCondition(page, { label: 'Діаметр основи BA' }, 'Містить відрізок');
-    await expect(status(page)).toHaveText('Площину визначено однозначно.');
+    await expect(await status(page)).toHaveText('Площину визначено однозначно.');
     const file = await exported(page);
     expect(file.section).toMatchObject({ type: 'oblique-apex', axial: true });
     for (const share of file.shares) expect(Math.abs(share - 0.5)).toBeLessThan(TESSELLATION_SHARE);
@@ -155,16 +157,16 @@ test('D: contains SA, through S redundant, through B gives SAB; another B moves 
   await openCone(page);
   await rimPoint(page, '0');
   await rimPoint(page, '150');
-  await page.getByRole('button', { name: 'Твірна SA', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Твірна SA', exact: true }))).click();
   await page.locator(`#${ID}-diameter-through`).selectOption({ label: 'A' });
   await page.getByRole('button', { name: 'Побудувати твірну', exact: true }).click();
   await builderCondition(page, { label: 'Твірна SA' }, 'Містить відрізок');
-  await expect(status(page)).toContainText('обертання навколо прямої');
+  await expect(await status(page)).toContainText('обертання навколо прямої');
   await builderCondition(page, 'p:apex', 'Площина проходить через точку');
   // S lies on SA: nothing more is fixed.
-  await expect(status(page)).toContainText('обертання навколо прямої');
+  await expect(await status(page)).toContainText('обертання навколо прямої');
   await builderCondition(page, { label: 'Точка B (на колі основи, φ = 150°)' }, 'Площина проходить через точку');
-  await expect(status(page)).toHaveText('Площину визначено однозначно.');
+  await expect(await status(page)).toHaveText('Площину визначено однозначно.');
   const first = await exported(page);
   expect(first.section.type).toBe('oblique-apex');
   // B moved to 120°: the chord AB, and with it the plane SAB and its parts, follow.
@@ -199,7 +201,7 @@ test('F: through a chord at 30° to the base, meeting the base; the base, the ap
   await chord(page, 'A', 'B');
   await builderCondition(page, { label: 'Відрізок AB — хорда основи' }, 'Містить відрізок');
   await builderCondition(page, 'r:base', 'Під кутом до площини');
-  await entry(page, 'Кут між площинами, °').fill('30');
+  await (await entry(page, 'Кут між площинами, °')).fill('30');
   const positions = page.getByRole('radio', { name: /^Положення [12]:/ });
   await expect(positions).toHaveCount(2);
   // Both hold the chord in the base: one rises over the cone's middle and cuts it, which is kept whatever the other does.
@@ -213,7 +215,7 @@ test('F: through a chord at 30° to the base, meeting the base; the base, the ap
         timeout: 30_000,
       })
       .toBe(true);
-    if ((await limit.count()) === 0 && (await status(page).getAttribute('role')) !== 'alert') usable.push(index);
+    if ((await limit.count()) === 0 && (await (await status(page)).getAttribute('role')) !== 'alert') usable.push(index);
   }
   expect(usable.length).toBeGreaterThanOrEqual(1);
   await positions.nth(usable[0] as number).check();
@@ -226,13 +228,13 @@ test('F: through a chord at 30° to the base, meeting the base; the base, the ap
       .first()
       .click();
   await builderCondition(page, 'r:base', 'Паралельна площині');
-  await entry(page, 'Від основи').fill('0');
-  await expect(status(page)).toContainText('збігається з площиною основи');
+  await (await entry(page, 'Від основи')).fill('0');
+  await expect(await status(page)).toContainText('збігається з площиною основи');
   await expect(anyDownload(page)).toBeDisabled();
   await builderCondition(page, 'p:apex', 'Площина проходить через точку');
-  await expect(status(page)).toContainText('дотикається до конуса');
+  await expect(await status(page)).toContainText('дотикається до конуса');
   await page.getByRole('button', { name: /^Видалити умову «Через точку S/ }).click();
-  await entry(page, 'Від основи').fill('40');
+  await (await entry(page, 'Від основи')).fill('40');
   await expect(anyDownload(page)).toBeEnabled({ timeout: 30_000 });
 });
 
@@ -244,7 +246,7 @@ test('G: a displaced parallel to a plane through S: three parts, the second plan
   await chord(page, 'A', 'B');
   await builderCondition(page, 'p:apex', 'Площина проходить через точку');
   await builderCondition(page, { label: 'Відрізок AB — хорда основи' }, 'Містить відрізок');
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
   const file = await exported(page);
   expect(file.section.type).toBe('oblique-apex');
   expect(file.section.secondPositionPercent).toBeDefined();
@@ -257,16 +259,16 @@ test('connectors and the plate on a cut parallel to the base; the narrow page an
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 360, height: 800 });
   await openCone(page);
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
-  await page.getByRole('checkbox', { name: 'Січна пластина' }).check();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
+  await (await shown(page, page.getByRole('checkbox', { name: 'Січна пластина' }))).check();
   const plated = await exported(page);
   expect(plated.names).toContain('cone-section-plate');
-  await page.getByRole('checkbox', { name: 'Січна пластина' }).uncheck();
-  await page.getByLabel('Тип кріплення', { exact: true }).selectOption({ label: 'Знімні штифти' });
+  await (await shown(page, page.getByRole('checkbox', { name: 'Січна пластина' }))).uncheck();
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Знімні штифти' });
   const dowels = await exported(page);
   expect(dowels.names.some((name) => name.includes('dowel'))).toBe(true);
   expect(await hasNoHorizontalOverflow(page)).toBe(true);
   await page.getByRole('button', { name: /^(Темна|Світла) тема$/ }).click();
-  await page.getByRole('button', { name: 'Точка на колі основи', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Точка на колі основи', exact: true }))).click();
   expect(await hasNoHorizontalOverflow(page)).toBe(true);
 });

@@ -9,6 +9,7 @@ import {
   openAllSections,
   previewPlace,
   previewViewport,
+  sectionStatus,
   shapeSelect,
 } from './helpers.ts';
 
@@ -87,7 +88,8 @@ test('pyramid: base and height drive the preview and the downloaded 3MF', async 
   await expect(baseSelect(page).locator('option:checked')).toHaveText(baseNames[4]);
   await expect(heightRatio(page)).toHaveValue('1');
   await expectPreviewOf(page, `${PYRAMID} · 80 × 80 × 80 мм`);
-  await expect(page.locator('summary')).toHaveText([/^Основа/, /^Висота/, /^Вершина\s*над центром/, /^Переріз\s*немає/]);
+  await expect(page.locator('summary')).toHaveText([/^Основа/, /^Висота/, /^Вершина\s*над центром/]);
+  await expect(sectionStatus(page)).toHaveText(/^Переріз\s*немає/);
   await expectDownloadedPyramid(page, 4, 1);
 
   // The hexagon is two edges wide; h/a = 1 is kept, so a = h = 40 mm.
@@ -135,9 +137,10 @@ test('tetrahedron: a fixed preset with six equal edges, no adjustable proportion
   await expect(baseSelect(page)).toHaveCount(0);
   await expect(heightRatio(page)).toHaveCount(0);
   await expect(page.getByRole('slider')).toHaveCount(0);
-  await expect(page.getByText('Усі ребра рівні, грані — рівносторонні трикутники. Пропорції фіксовані.')).toBeVisible();
+  await expect(page.getByText('Усі ребра рівні, грані — рівносторонні трикутники. Пропорції фіксовані.').first()).toBeVisible();
   // Its only group is its sections, as the cube's.
-  await expect(page.locator('summary')).toHaveText([/^Переріз\s*немає/]);
+  await expect(page.locator('summary')).toHaveCount(0);
+  await expect(sectionStatus(page)).toHaveText(/^Переріз\s*немає/);
 
   // The base edge is the longest dimension: a = 80 mm, h = a·√(2/3) ≈ 65,3 mm and the base is √3/2·a ≈ 69,3 mm deep.
   const a = 80;
@@ -200,7 +203,7 @@ test('pyramid: an invalid height is explained and blocks the download until corr
   ] as const) {
     await heightRatio(page).fill(text);
     await expect(heightRatio(page)).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.getByText(message)).toBeVisible();
+    await expect(page.getByText(message).first()).toBeVisible();
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
     await expect(downloadButton(page)).toBeDisabled();
     await expect(heightSlider(page)).toBeDisabled();

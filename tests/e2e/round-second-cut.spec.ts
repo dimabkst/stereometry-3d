@@ -8,15 +8,17 @@ import {
   coneCut,
   cylinderCut,
   dimensionsLine,
+  figureField,
   openAllSections,
   openSection,
-  parameterSection,
   previewViewport,
+  sectionStatus,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 const action = (page: Page, label: string) => page.getByRole('button', { name: label, exact: true });
 // A cylinder's second plane parallel to its bases: its height in % of h, as the first's.
 const SECOND = 'Другий переріз: від нижньої основи';
@@ -50,14 +52,14 @@ test('cylinder: a second plane parallel to the bases, on either side of the firs
   await openSection(page, 'Переріз');
   await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
-  await entry(page, 'Від нижньої основи').fill('30');
+  await (await entry(page, 'Від нижньої основи')).fill('30');
   await expectReady(page);
   await action(page, 'Додати паралельний переріз').click();
   // The second starts a quarter of the height towards the side with more room: 30 + 25.
-  await expect(entry(page, SECOND)).toHaveValue('55');
-  await entry(page, SECOND).fill('60');
-  await expect(entry(page, 'Від нижньої основи')).toHaveValue('30');
-  await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('два перерізи');
+  await expect(await entry(page, SECOND)).toHaveValue('55');
+  await (await entry(page, SECOND)).fill('60');
+  await expect(await entry(page, 'Від нижньої основи')).toHaveValue('30');
+  await expect(sectionStatus(page)).toContainText('два перерізи');
   await expectReady(page);
   const two = await download(page);
   expect(two.fileName).toBe('cylinder-two-parallel-sections.3mf');
@@ -66,21 +68,21 @@ test('cylinder: a second plane parallel to the bases, on either side of the firs
   const whole = Math.PI * 40 ** 2 * 80;
   expect(two.volumes.reduce((sum, volume) => sum + volume, 0) / whole).toBeCloseTo(1, 2);
   // Below the first plane too: the parts are ordered along the normal, the section keeps its planes.
-  await entry(page, SECOND).fill('15');
+  await (await entry(page, SECOND)).fill('15');
   await expectReady(page);
   const below = await download(page);
   expect(below.section).toEqual({ type: 'parallel-to-bases', positionPercent: 30, secondPositionPercent: 15 });
   // Too close to the first plane: said at the second plane's field, nothing built from it.
-  await entry(page, SECOND).fill('32');
+  await (await entry(page, SECOND)).fill('32');
   await expect(page.locator('#cylinder-builder-limit')).toContainText(
     /Одна з частин біля другого перерізу була б завтовшки лише/,
   );
   await expect(page.getByRole('button', { name: /^Завантажити (частини · )?3MF$/ })).toBeDisabled();
-  await entry(page, SECOND).fill('60');
+  await (await entry(page, SECOND)).fill('60');
   await expectReady(page);
   await action(page, 'Прибрати другий переріз').click();
-  await expect(entry(page, SECOND)).toHaveCount(0);
-  await expect(entry(page, 'Від нижньої основи')).toHaveValue('30');
+  await expect(page.getByLabel(SECOND, { exact: true })).toHaveCount(0);
+  await expect(await entry(page, 'Від нижньої основи')).toHaveValue('30');
   await expectReady(page);
   const one = await download(page);
   expect(one.names).toEqual(['cylinder-lower-part', 'cylinder-upper-part']);
@@ -97,12 +99,12 @@ test('cone: a plane through the apex and a parallel second plane off it, joined 
   await coneCut(page, 'Через вершину');
   await openAllSections(page);
   await expectReady(page);
-  const angle = await entry(page, 'Кут до площини основи').inputValue();
+  const angle = await (await entry(page, 'Кут до площини основи')).inputValue();
   await action(page, 'Додати паралельний переріз').click();
   await expectReady(page);
-  await expect(entry(page, 'Кут до площини основи')).toHaveValue(angle);
+  await expect(await entry(page, 'Кут до площини основи')).toHaveValue(angle);
   await openSection(page, 'Кріплення');
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Знімні штифти' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Знімні штифти' });
   await expectReady(page);
   const joined = await download(page);
   expect(joined.fileName).toBe('cone-two-apex-sections.3mf');

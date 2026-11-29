@@ -62,7 +62,7 @@ const resetTexts = (kind: 'cylinder' | 'cone' | 'ball', overrides: Partial<Param
   return { ...texts(overrides), ...Object.fromEntries(clearances.map((key) => [key, initial[key]])) };
 };
 
-/** A cube's or parallelepiped's section fields as they start, each solid with its own. */
+/** A cube's or parallelepiped's section and plate fields as they start, each solid with its own. */
 const boxInitialTexts = (solid: string) => ({
   [`${solid}DovetailSize`]: '1',
   [`${solid}DovetailLengthPercent`]: '50',
@@ -78,6 +78,8 @@ const boxInitialTexts = (solid: string) => ({
   [`${solid}MagnetThicknessMm`]: '2',
   [`${solid}MagnetDiameterAllowanceMm`]: '0,2',
   [`${solid}MagnetDepthAllowanceMm`]: '0,1',
+  [`${solid}PlateThicknessMm`]: '1,6',
+  [`${solid}PlateMarginMm`]: '10',
 });
 
 /** Its choices as they start: no section, a plane through the lower base's edge AB by its angle when one is chosen. */
@@ -89,6 +91,7 @@ const boxInitialChoices = (solid: string) => ({
   [`${solid}RoundProfile`]: 'flatted-circle',
   [`${solid}PartsSeparated`]: true,
   [`${solid}SecondCut`]: false,
+  [`${solid}Plate`]: false,
 });
 
 describe('validateRatio', () => {
@@ -207,6 +210,10 @@ describe('resolveModelRequest', () => {
       prismDirectionDeg: '0',
       prismTriangleSideRatio: '1',
       prismTriangleAngleDeg: '60',
+      prismRectangleSideRatio: '0,5',
+      prismRhombusAngleDeg: '60',
+      prismParallelogramSideRatio: '1',
+      prismParallelogramAngleDeg: '60',
       prismTrapezoidSideRatio: '0,5',
       prismTrapezoidHeightRatio: '0,5',
       prismTrapezoidShiftRatio: '0',
@@ -217,6 +224,8 @@ describe('resolveModelRequest', () => {
       pyramidDirectionDeg: '0',
       pyramidTriangleSideRatio: '1',
       pyramidTriangleAngleDeg: '60',
+      pyramidRectangleSideRatio: '0,5',
+      pyramidRhombusAngleDeg: '60',
       pyramidParallelogramSideRatio: '1',
       pyramidParallelogramAngleDeg: '60',
       pyramidTrapezoidSideRatio: '0,5',
@@ -1397,10 +1406,12 @@ describe('a horizontal section of the ball', () => {
     expect(result.spec?.section).toEqual({ type: 'horizontal', offsetPercent: 0 });
     const cut = group(sectioned, 'Переріз');
     expect(cut.status).toEqual({ text: 'горизонтальний', highlighted: true });
-    // No type to choose: the offset first, the section's own removal beside it; without a section, «Додати переріз» alone.
-    expect(cut.fields.slice(0, 2)).toMatchObject([
+    // No type to choose: the offset first, then the section's own actions for the sidebar's bar, the editing on the model and the
+    // removal; without a section, «Додати переріз» alone.
+    expect(cut.fields.slice(0, 3)).toMatchObject([
       { key: 'ballSectionOffsetPercent' },
-      { type: 'action', action: 'remove-section', label: 'Прибрати переріз' },
+      { type: 'action', action: 'edit-on-model', label: 'Обирати на моделі', sectionBar: 'main' },
+      { type: 'action', action: 'remove-section', label: 'Прибрати переріз', sectionBar: 'remove' },
     ]);
     expect(group(triangle, 'Переріз').fields).toMatchObject([
       { type: 'note' },

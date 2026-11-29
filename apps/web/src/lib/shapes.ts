@@ -56,6 +56,7 @@ import {
   PLATE_THICKNESS_INCREMENT_MM,
   PLATE_UNAVAILABLE_ELSEWHERE_MESSAGE,
   PLATE_UNAVAILABLE_MESSAGE,
+  PLATES_UNAVAILABLE_MESSAGE,
   plateChosen,
   type SectionChoice,
   type SectionRanges,
@@ -193,6 +194,11 @@ export type ActionField = {
   readonly action: PanelAction;
   /** Nothing to do now, such as a reset of values that are already the defaults. */
   readonly disabled?: boolean;
+  /**
+   * A section's own action, shown in the sidebar's fixed bar while its group is open instead of among its fields: the picking's
+   * switch as the main one, the section's removal set apart.
+   */
+  readonly sectionBar?: 'main' | 'remove';
 };
 
 export type PanelAction =
@@ -256,6 +262,11 @@ export type ParameterSection = {
    * derive theirs from the current offsets instead.
    */
   readonly status?: { readonly text: string; readonly highlighted: boolean } | undefined;
+  /**
+   * A section's group: shown on a sidebar screen of its own, apart from the figure's parameters, which show an entry to it, or
+   * the way to add one while there is none.
+   */
+  readonly ownScreen?: boolean | undefined;
 };
 
 /** The sidebar of a shape: one line for fixed proportions, otherwise the reference length's help and the groups. */
@@ -476,13 +487,14 @@ const section = (
   key: string,
   title: string,
   fields: readonly ParameterField[],
-  options: { help?: Help | undefined; status?: ParameterSection['status'] } = {},
+  options: { help?: Help | undefined; status?: ParameterSection['status']; ownScreen?: boolean } = {},
 ): ParameterSection => ({
   key,
   title,
   fields,
   help: options.help,
   status: options.status,
+  ownScreen: options.ownScreen,
 });
 
 /** What the sidebar shows besides the choices: the tilt input modes, and the valid values that bound the inclination. */
@@ -1609,20 +1621,27 @@ function ballPlaneSection(choices: ParameterChoices, context: PanelContext): Par
   // As a builder's planes, the ball's are moved on the model by their height handles while their editing is open.
   const editAction: ActionField =
     context.ballEditing === true
-      ? { type: 'action', key: 'ball-edit-done', label: 'Готово', action: 'edit-done' }
-      : { type: 'action', key: 'ball-edit-on-model', label: 'Обирати на моделі', action: 'edit-on-model' };
+      ? { type: 'action', key: 'ball-edit-done', label: 'Готово', action: 'edit-done', sectionBar: 'main' }
+      : { type: 'action', key: 'ball-edit-on-model', label: 'Обирати на моделі', action: 'edit-on-model', sectionBar: 'main' };
+  const removeAction: ActionField = {
+    type: 'action',
+    key: 'ball-remove-section',
+    label: 'Прибрати переріз',
+    action: 'remove-section',
+    sectionBar: 'remove',
+  };
   const planes: ParameterField[] = twoPlanes
     ? [
         { ...offsetField('ballSectionOffsetPercent', 'Перший переріз: зміщення від центра'), sectionTone: 0 },
         { ...offsetField('ballSectionSecondOffsetPercent', 'Другий переріз: зміщення від центра'), sectionTone: 1 },
         { type: 'action', key: 'ball-remove-second-cut', label: 'Прибрати другий переріз', action: 'remove-second-cut' },
         editAction,
-        { type: 'action', key: 'ball-remove-section', label: 'Прибрати переріз', action: 'remove-section' },
+        removeAction,
       ]
     : [
         offsetField('ballSectionOffsetPercent', 'Зміщення від центра'),
         editAction,
-        { type: 'action', key: 'ball-remove-section', label: 'Прибрати переріз', action: 'remove-section' },
+        removeAction,
         {
           type: 'action',
           key: 'ball-add-second-cut',
@@ -1647,7 +1666,13 @@ function ballPlaneSection(choices: ParameterChoices, context: PanelContext): Par
     'ball-section',
     'Переріз',
     chosen === 'horizontal'
-      ? [...planes, { type: 'toggle' as const, key: keys.separated, label: 'Розсунути частини' }, ...plateFields]
+      ? [
+          ...planes,
+          // While the planes are edited on the model the ball is shown whole, without its plate: their switches return after.
+          ...(context.ballEditing === true
+            ? []
+            : [{ type: 'toggle' as const, key: keys.separated, label: 'Розсунути частини' }, ...plateFields]),
+        ]
       : [
           {
             type: 'note',
@@ -1663,6 +1688,7 @@ function ballPlaneSection(choices: ParameterChoices, context: PanelContext): Par
           chosen === 'none' ? 'немає' : twoPlanes ? 'два перерізи' : plateOn ? 'з пластиною' : sectionNames[chosen].toLowerCase(),
         highlighted: chosen !== 'none',
       },
+      ownScreen: true,
     },
   );
 }
@@ -1672,11 +1698,12 @@ function ballPlaneSection(choices: ParameterChoices, context: PanelContext): Par
  * no plate fits the current valid solid and cut, which the request knows, and offered while one of them is being typed.
  */
 function plateFieldsOf(
-  kind: 'cylinder' | 'cone' | 'ball',
+  kind: 'cylinder' | 'cone' | 'ball' | BoxSolid,
   keys: NonNullable<(typeof sectionKeys)[ShapeKind]>,
   choices: ParameterChoices,
   context: PanelContext,
   chosen: SectionChoice,
+  paired = false,
 ): ParameterField[] {
   const plate = keys.plate;
   if (plate === undefined) return [];
@@ -1684,7 +1711,11 @@ function plateFieldsOf(
   const thicknessInterval = context.sectionRanges?.[plate.thickness];
   const fits = thicknessInterval !== null;
   const plateNoteId = `${kind}-plate-unavailable`;
-  const unavailableText = chosen === 'parallel-to-bases' ? PLATE_UNAVAILABLE_MESSAGE : PLATE_UNAVAILABLE_ELSEWHERE_MESSAGE;
+  const unavailableText = paired
+    ? PLATES_UNAVAILABLE_MESSAGE
+    : chosen === 'parallel-to-bases'
+      ? PLATE_UNAVAILABLE_MESSAGE
+      : PLATE_UNAVAILABLE_ELSEWHERE_MESSAGE;
   return [
     {
       type: 'toggle',
@@ -1767,19 +1798,23 @@ function cylinderBuilderSection(
   const builder = context.planeBuilder;
   if (keys === undefined) throw new Error(`No section fields for the ${kind}.`);
   // A panel asked for without the page's builder has nothing to show in its section group.
-  if (builder === undefined) return section(`${kind}-section`, 'Переріз', [], { status: { text: 'немає', highlighted: false } });
+  if (builder === undefined)
+    return section(`${kind}-section`, 'Переріз', [], { status: { text: 'немає', highlighted: false }, ownScreen: true });
   const chosen = choices[keys.choice];
   const linked = builder.linked !== undefined && 'editing' in builder.linked;
   const twoPlanes = builder.second !== undefined;
   const usable = builder.status.valid && builder.limit === undefined;
-  const plateOffered = builder.active && !twoPlanes && !linked && chosen !== 'none' && chosen !== 'shared-generatrix';
-  const plateOn = plateOffered && keys.plate !== undefined && choices[keys.plate.toggle];
+  // While the section is built on the model the solid is shown whole, without its plate: their switches return after «Готово».
+  const viewing = builder.active && !builder.picking;
+  const plateAvailable = builder.active && !twoPlanes && !linked && chosen !== 'none' && chosen !== 'shared-generatrix';
+  const plateOffered = viewing && plateAvailable;
+  const plateOn = plateAvailable && keys.plate !== undefined && choices[keys.plate.toggle];
   return section(
     `${kind}-section`,
     'Переріз',
     [
       { type: 'plane-builder', key: `${kind}-plane-builder`, panel: builder },
-      ...(builder.active
+      ...(viewing
         ? [
             {
               type: 'toggle' as const,
@@ -1816,6 +1851,7 @@ function cylinderBuilderSection(
                   : 'один переріз',
         highlighted: builder.active,
       },
+      ownScreen: true,
     },
   );
 }
@@ -1838,23 +1874,40 @@ const PLANE_BUILDER_HELP: Help = {
     'з’єднань діють за масштабом друку. Частини експортуються окремими об’єктами в одному масштабі.',
 };
 
+const BOX_PLATE_HELP =
+  'Січна пластина — окрема пласка деталь, що показує переріз. Із фігури вирізається шар завтовшки з пластину, посередині ' +
+  'якого лежить площина перерізу; товщина вимірюється перпендикулярно до площини. Частини не зсуваються й не масштабуються, ' +
+  'тож складена модель — це та сама фігура, а пластина виступає за її поверхню на заданий виступ. Контур пластини — ' +
+  'многокутник перерізу, розширений на виступ, із заокругленими кутами; він охоплює весь вирізаний шар, тож у похилому ' +
+  'перерізі враховано обидві грані пластини й вершини між ними. Дуже гострий кут контуру зрізано, щоб не утворювався довгий ' +
+  'шип; знизу пластина обрізається по рівню основи фігури.\n\n' +
+  'З двома паралельними перерізами пластина стоїть на кожному з них, з тією самою товщиною й виступом; середня частина ' +
+  'лежить між пластинами. Товщина обмежена так, щоб кожна частина лишалася придатною до друку. Пластини друкуються разом із ' +
+  'частинами окремими об’єктами.';
+
 /**
- * The section group of a solid with the builder, the cube or a triangular pyramid: the builder, its parts apart, and the
- * connectors' group after it. Before a section is added the group offers only that; a builder whose conditions give no section
- * leaves the solid whole, which cannot be downloaded as parts.
+ * The section group of a solid with the builder, a polyhedron's: the builder, its parts apart, the section plate on each plane,
+ * and the connectors' group after it. Before a section is added the group offers only that; a builder whose conditions give no
+ * section leaves the solid whole, which cannot be downloaded as parts.
  */
-function builderSection(kind: BoxSolid, context: PanelContext): ParameterSection {
+function builderSection(kind: BoxSolid, choices: ParameterChoices, context: PanelContext): ParameterSection {
   const keys = sectionKeys[kind];
   const builder = context.planeBuilder;
   if (keys === undefined) throw new Error(`No section fields for ${kind}.`);
-  if (builder === undefined) return section(`${kind}-section`, 'Переріз', [], { status: { text: 'немає', highlighted: false } });
+  if (builder === undefined)
+    return section(`${kind}-section`, 'Переріз', [], { status: { text: 'немає', highlighted: false }, ownScreen: true });
+  const chosen = choices[keys.choice];
   const twoPlanes = builder.second !== undefined;
+  // While the section is built on the model the solid is shown whole, without its plates: their switches return after «Готово».
+  const viewing = builder.active && !builder.picking;
+  const plateAvailable = builder.active && chosen !== 'none';
+  const plateOn = plateAvailable && keys.plate !== undefined && choices[keys.plate.toggle];
   return section(
     `${kind}-section`,
     'Переріз',
     [
       { type: 'plane-builder', key: `${kind}-plane-builder`, panel: builder },
-      ...(builder.active
+      ...(viewing
         ? [
             {
               type: 'toggle' as const,
@@ -1864,24 +1917,36 @@ function builderSection(kind: BoxSolid, context: PanelContext): ParameterSection
             },
           ]
         : []),
+      ...(viewing && plateAvailable ? plateFieldsOf(kind, keys, choices, context, chosen, twoPlanes) : []),
     ],
     {
-      help: PLANE_BUILDER_HELP,
+      help: plateOn ? { ...PLANE_BUILDER_HELP, text: `${PLANE_BUILDER_HELP.text}\n\n${BOX_PLATE_HELP}` } : PLANE_BUILDER_HELP,
       status: {
-        text: !builder.active ? 'немає' : !builder.status.valid ? 'без перерізу' : twoPlanes ? 'два перерізи' : 'один переріз',
+        text: !builder.active
+          ? 'немає'
+          : !builder.status.valid
+            ? 'без перерізу'
+            : twoPlanes
+              ? plateOn
+                ? 'два перерізи з пластинами'
+                : 'два перерізи'
+              : plateOn
+                ? 'з пластиною'
+                : 'один переріз',
         highlighted: builder.active,
       },
+      ownScreen: true,
     },
   );
 }
 
-function boxPlaneSection(kind: BoxSolid, context: PanelContext): ParameterSection {
-  return builderSection(kind, context);
+function boxPlaneSection(kind: BoxSolid, choices: ParameterChoices, context: PanelContext): ParameterSection {
+  return builderSection(kind, choices, context);
 }
 
 /** A cube's or parallelepiped's section and connector groups. */
 const boxSections = (kind: BoxSolid, choices: ParameterChoices, context: PanelContext): ParameterSection[] => [
-  boxPlaneSection(kind, context),
+  boxPlaneSection(kind, choices, context),
   ...connectorSection(kind, choices, context),
 ];
 

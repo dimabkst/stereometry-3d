@@ -1,6 +1,5 @@
 <script lang="ts">
 import { parseDecimal } from '../decimal.ts';
-import { vertexName } from '../model/box.ts';
 import type { BuilderEvent, BuilderPanel } from '../model/planeBuilderView.ts';
 import Button from './Button.svelte';
 import Checkbox from './Checkbox.svelte';
@@ -21,8 +20,6 @@ let {
 } = $props();
 
 const ID = $derived(panel.id);
-const draft = $derived(panel.tools.pointDraft);
-const [from, to] = $derived(panel.pointEnds);
 const step = (text: string, direction: 1 | -1) => {
   const value = parseDecimal(text);
   if (value === undefined) return undefined;
@@ -30,30 +27,10 @@ const step = (text: string, direction: 1 | -1) => {
   const next = value + direction;
   return next < 0 ? undefined : next;
 };
-// A ball's angle 1° up or down from the value as typed, within its range, as its buttons say.
-const angleStep = (text: string, direction: 1 | -1, max: number) => {
-  const value = parseDecimal(text);
-  if (value === undefined) return undefined;
-  const next = value + direction;
-  return next < 0 || next > max ? undefined : next;
-};
-const pointModes = [
-  { value: 'midpoint' as const, label: 'Середина' },
-  { value: 'ratio' as const, label: 'За відношенням' },
-];
-const bases = [
-  { value: 'lower', label: 'Нижня основа (центр O)' },
-  { value: 'upper', label: 'Верхня основа (центр O₁)' },
-];
 const sections = [
   { value: '0', label: 'Перший' },
   { value: '1', label: 'Другий' },
 ];
-const toolHints: Readonly<Record<string, string>> = {
-  rim: 'Клацніть коло основи, щоб поставити на ньому точку, або задайте кут нижче.',
-  generator: 'Клацніть точку кола нижньої основи або оберіть її нижче.',
-  diameter: 'Клацніть точку кола основи або оберіть її нижче.',
-};
 const invalid = $derived(!panel.status.valid);
 </script>
 
@@ -74,7 +51,8 @@ const invalid = $derived(!panel.status.valid);
     {#if panel.limit !== undefined}
       <p class="status alert" id={`${ID}-limit`} role="alert">Обмеження друку чи з’єднання: {panel.limit}</p>
     {/if}
-    {#if panel.notice !== undefined}
+    <!-- While a construction's editor is open, its notice is said there, beside the form it concerns. -->
+    {#if panel.notice !== undefined && panel.editor === undefined}
       <p class="status" role="status">{panel.notice}</p>
     {/if}
 
@@ -144,22 +122,7 @@ const invalid = $derived(!panel.status.valid);
     <section class="block" aria-labelledby={`${ID}-element`}>
       <h3 class="block-title" id={`${ID}-element`}>Елемент</h3>
       <p class="hint">
-        {#if panel.tools.tool === 'point'}
-          {panel.pointHint}
-        {:else if panel.sphereTool !== undefined}
-          {toolHints[panel.sphereTool.kind]}
-        {:else if panel.chordTool !== undefined}
-          {panel.chordTool.hint}
-        {:else if panel.tools.tool === 'diagonal'}
-          Клацніть дві вершини, що не лежать на одному ребрі{#if panel.tools.diagonalFirst !== undefined}: перша —
-            {vertexName(panel.tools.diagonalFirst)}{/if}.
-        {:else if panel.triangleTool !== undefined}
-          {panel.triangleTool.hint}
-        {:else if panel.picking}
-          {panel.pickHint}
-        {:else}
-          Оберіть зі списку або натисніть «Обирати на моделі».
-        {/if}
+        {panel.picking ? panel.pickHint : 'Оберіть зі списку або натисніть «Обирати на моделі».'}
       </p>
       <Field label="Зі списку" forId={`${ID}-element-list`}>
         <Select
@@ -185,224 +148,68 @@ const invalid = $derived(!panel.status.valid);
             <Button variant="secondary" onclick={() => onevent({ kind: 'height' })}>{entry.label}</Button>
           {:else}
             {@const tool = entry.tool}
-            <Button
-              variant="secondary"
-              aria-pressed={panel.tools.tool === tool}
-              onclick={() => onevent({ kind: 'tool', tool: panel.tools.tool === tool ? undefined : tool })}
-            >
-              {entry.label}
-            </Button>
+            <Button variant="secondary" onclick={() => onevent({ kind: 'tool', tool })}>{entry.label}</Button>
           {/if}
         {/each}
       </div>
-      {#if panel.triangleTool !== undefined}
-        {@const triangle = panel.triangleTool}
-        <div class="tool" id={`${ID}-helper-tool`}>
-          <Field label="Трикутна грань" forId={`${ID}-helper-face`}>
-            <Select
-              id={`${ID}-helper-face`}
-              bind:value={() => triangle.face, (face: string) => onevent({ kind: 'helper-face', face })}
-              options={[{ value: '', label: 'Не вибрано', disabled: true }, ...triangle.faces]}
-            />
-          </Field>
-          {#if triangle.face !== ''}
-            <Field label={triangle.endLabel} forId={`${ID}-helper-end`}>
-              <Select
-                id={`${ID}-helper-end`}
-                bind:value={() => triangle.end, (end: string) => onevent({ kind: 'helper-end', end })}
-                options={[{ value: '', label: 'Не вибрано', disabled: true }, ...triangle.ends]}
-              />
-            </Field>
-          {/if}
-          <div class="actions">
-            <Button disabled={!triangle.ready} onclick={() => onevent({ kind: 'helper-build' })}>Побудувати</Button>
-            <Button variant="secondary" onclick={() => onevent({ kind: 'tool', tool: undefined })}>Скасувати</Button>
-          </div>
-        </div>
-      {/if}
-      {#if panel.sphereTool !== undefined}
-        {@const sphere = panel.sphereTool}
-        <div class="tool" id={`${ID}-sphere-tool`}>
-          {#if sphere.kind === 'rim' && sphere.twoBases}
-            <Field label="Коло основи" forId={`${ID}-rim-base`}>
-              <Select
-                id={`${ID}-rim-base`}
-                bind:value={() => sphere.base, (base: string) => onevent({ kind: 'sphere-draft', draft: { base: base as 'lower' | 'upper' } })}
-                options={bases}
-              />
-            </Field>
-          {/if}
-          {#if sphere.kind === 'rim'}
-            <div class="ratio" role="group" aria-label="Кут точки на колі">
-              <label class="ratio-part" for={`${ID}-azimuth`}>φ, °</label>
-              <StepperInput
-                id={`${ID}-azimuth`}
-                label="Кут φ від осі x до осі y"
-                bind:text={() => sphere.azimuth, (text) => onevent({ kind: 'sphere-draft', draft: { azimuth: text } })}
-                lower={angleStep(sphere.azimuth, -1, 360)}
-                higher={angleStep(sphere.azimuth, 1, 360)}
-                invalid={sphere.error !== undefined}
-              />
-            </div>
-          {:else}
-            <Field
-              label={sphere.kind === 'generator' && sphere.twoBases ? 'Точка кола нижньої основи' : 'Точка кола основи'}
-              forId={`${ID}-diameter-through`}
-            >
-              <Select
-                id={`${ID}-diameter-through`}
-                bind:value={() => sphere.through, (through: string) => onevent({ kind: 'sphere-draft', draft: { through } })}
-                options={[{ value: '', label: 'Не вибрано', disabled: true }, ...sphere.throughOptions]}
-              />
-            </Field>
-          {/if}
-          <p class="hint">{sphere.hint}</p>
-          {#if sphere.error !== undefined}
-            <p class="error" role="alert">{sphere.error}</p>
-          {/if}
-          <div class="actions">
-            <Button disabled={!sphere.ready} onclick={() => onevent({ kind: 'sphere-build' })}>
-              {sphere.editing
-                ? 'Зберегти кут'
-                : sphere.kind === 'rim'
-                  ? 'Поставити точку'
-                  : sphere.kind === 'generator'
-                    ? 'Побудувати твірну'
-                    : 'Побудувати діаметр'}
-            </Button>
-            <Button variant="secondary" onclick={() => onevent({ kind: 'tool', tool: undefined })}>Скасувати</Button>
-          </div>
-        </div>
-      {/if}
-      {#if panel.chordTool !== undefined}
-        {@const chord = panel.chordTool}
-        <div class="tool" id={`${ID}-chord-tool`}>
-          <Field label="Перший кінець" forId={`${ID}-chord-from`}>
-            <Select
-              id={`${ID}-chord-from`}
-              bind:value={() => chord.from, (value: string) => onevent({ kind: 'chord-draft', draft: { from: value } })}
-              options={[{ value: '', label: 'Не вибрано', disabled: true }, ...chord.options]}
-            />
-          </Field>
-          <Field label="Другий кінець" forId={`${ID}-chord-to`}>
-            <Select
-              id={`${ID}-chord-to`}
-              bind:value={() => chord.to, (value: string) => onevent({ kind: 'chord-draft', draft: { to: value } })}
-              options={[{ value: '', label: 'Не вибрано', disabled: true }, ...chord.options]}
-            />
-          </Field>
-          <div class="actions">
-            <Button disabled={!chord.ready} onclick={() => onevent({ kind: 'chord-build' })}>Побудувати відрізок</Button>
-            <Button variant="secondary" onclick={() => onevent({ kind: 'tool', tool: undefined })}>Скасувати</Button>
-          </div>
-        </div>
-      {/if}
-      {#if panel.tools.tool === 'point'}
-        <div class="tool" id={`${ID}-point-tool`}>
-          <Field label={panel.pointField} forId={`${ID}-point-edge`}>
-            <Select
-              id={`${ID}-point-edge`}
-              bind:value={
-                () => panel.edgeKey,
-                (key: string) =>
-                  onevent({
-                    kind: 'point-draft',
-                    draft: panel.segmentPoints ? { segment: key, reversed: false } : { edge: key.split('-') as never },
-                  })
-              }
-              options={panel.segmentPoints ? [{ value: '', label: 'Не вибрано', disabled: true }, ...panel.edges] : panel.edges}
-            />
-          </Field>
-          <div class="orientation">
-            <span class="hint">Відлік від {from} до {to}</span>
+      {#if panel.draft !== undefined}
+        {@const draft = panel.draft}
+        <div class="row draft" data-draft={draft.tool}>
+          <span class="row-text">
+            Незавершено: {draft.title}{#if draft.editing !== undefined}, {draft.editing}{/if}
+          </span>
+          <span class="row-actions">
+            <Button variant="secondary" onclick={() => onevent({ kind: 'draft-resume' })}>Продовжити</Button>
             <Button
               variant="secondary"
-              onclick={() =>
-                onevent({
-                  kind: 'point-draft',
-                  draft: panel.segmentPoints ? { reversed: draft.reversed !== true } : { edge: [draft.edge[1], draft.edge[0]] },
-                })}
+              size="icon"
+              aria-label={`Відкинути незавершену побудову «${draft.title}»`}
+              onclick={() => onevent({ kind: 'draft-discard' })}
             >
-              Поміняти кінці
+              ×
             </Button>
-          </div>
-          <SegmentedControl
-            legend="Положення точки"
-            name={`${ID}-point-mode`}
-            value={draft.mode}
-            options={pointModes}
-            onchange={(mode) => onevent({ kind: 'point-draft', draft: { mode } })}
-          />
-          {#if draft.mode === 'ratio'}
-            <div class="ratio" role="group" aria-label={`Відношення ${from}${panel.pointName} : ${panel.pointName}${to}`}>
-              <label class="ratio-part" for={`${ID}-ratio-first`}>{from}{panel.pointName}</label>
-              <StepperInput
-                id={`${ID}-ratio-first`}
-                label={`${from}${panel.pointName}`}
-                bind:text={() => draft.first, (text) => onevent({ kind: 'point-draft', draft: { first: text } })}
-                lower={step(draft.first, -1)}
-                higher={step(draft.first, 1)}
-              />
-              <label class="ratio-part" for={`${ID}-ratio-second`}>{panel.pointName}{to}</label>
-              <StepperInput
-                id={`${ID}-ratio-second`}
-                label={`${panel.pointName}${to}`}
-                bind:text={() => draft.second, (text) => onevent({ kind: 'point-draft', draft: { second: text } })}
-                lower={step(draft.second, -1)}
-                higher={step(draft.second, 1)}
-              />
-            </div>
-            <p class="hint">
-              {from}{panel.pointName} : {panel.pointName}{to} — перше число від {from} до точки {panel.pointName}, друге від неї до {to}.
-            </p>
-          {/if}
-          <div class="actions">
-            <Button onclick={() => onevent({ kind: 'point-save' })}>
-              {draft.editing === undefined ? 'Додати точку' : 'Зберегти точку'}
-            </Button>
-            <Button variant="secondary" onclick={() => onevent({ kind: 'tool', tool: undefined })}>Скасувати</Button>
-          </div>
+          </span>
         </div>
       {/if}
-      {#if panel.points.length > 0}
-        <ul class="points">
+      {#if panel.points.length > 0 || panel.helpers.length > 0}
+        <ul class="rows" aria-label="Побудовані елементи">
           {#each panel.points as point (point.id)}
-            <li class="point" data-point={point.id}>
-              <span>{point.title}</span>
-              <Button variant="secondary" onclick={() => onevent({ kind: 'point-edit', id: point.id })}>Змінити</Button>
-              <Button
-                variant="secondary"
-                size="icon"
-                aria-label={`Видалити точку ${point.title}`}
-                onclick={() => onevent({ kind: 'point-remove', id: point.id })}
-              >
-                ×
-              </Button>
+            <li class="row" data-point={point.id}>
+              <span class="row-text"><span class="row-name">{point.name}</span> {point.summary}</span>
+              <span class="row-actions">
+                <Button variant="secondary" onclick={() => onevent({ kind: 'point-edit', id: point.id })}>Змінити</Button>
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  aria-label={`Видалити точку ${point.title}`}
+                  onclick={() => onevent({ kind: 'point-remove', id: point.id })}
+                >
+                  ×
+                </Button>
+              </span>
             </li>
           {/each}
-        </ul>
-      {/if}
-      {#if panel.helpers.length > 0}
-        <ul class="points">
           {#each panel.helpers as helper (helper.id)}
-            <li class="point" data-helper={helper.id}>
-              <span>
+            <li class="row" data-helper={helper.id}>
+              <span class="row-text">
                 {helper.title}
                 {#if helper.note !== undefined && helper.note !== ''}
                   <span class="note">{helper.note}</span>
                 {/if}
               </span>
-              {#if helper.editable}
-                <Button variant="secondary" onclick={() => onevent({ kind: 'helper-edit', id: helper.id })}>Змінити</Button>
-              {/if}
-              <Button
-                variant="secondary"
-                size="icon"
-                aria-label={`Видалити побудову «${helper.title}»`}
-                onclick={() => onevent({ kind: 'helper-remove', id: helper.id })}
-              >
-                ×
-              </Button>
+              <span class="row-actions">
+                {#if helper.editable}
+                  <Button variant="secondary" onclick={() => onevent({ kind: 'helper-edit', id: helper.id })}>Змінити</Button>
+                {/if}
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  aria-label={`Видалити побудову «${helper.title}»`}
+                  onclick={() => onevent({ kind: 'helper-remove', id: helper.id })}
+                >
+                  ×
+                </Button>
+              </span>
             </li>
           {/each}
         </ul>
@@ -489,14 +296,6 @@ const invalid = $derived(!panel.status.valid);
       {/if}
     </section>
 
-    <div class="actions">
-      {#if panel.picking}
-        <Button variant="secondary" onclick={() => onevent({ kind: 'picking', on: false })}>Готово</Button>
-      {:else}
-        <Button variant="secondary" onclick={() => onevent({ kind: 'picking', on: true })}>Обирати на моделі</Button>
-      {/if}
-      <Button variant="secondary" onclick={() => onevent({ kind: 'remove-section' })}>Прибрати переріз</Button>
-    </div>
   {/if}
 </div>
 
@@ -550,7 +349,7 @@ const invalid = $derived(!panel.status.valid);
   }
 
   .conditions,
-  .points {
+  .rows {
     display: grid;
     gap: var(--space-2);
     margin: 0;
@@ -559,11 +358,7 @@ const invalid = $derived(!panel.status.valid);
   }
 
   .condition,
-  .point {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
+  .row {
     padding: var(--space-2) var(--space-3);
     font-size: var(--text-small);
     background: var(--color-surface-raised);
@@ -571,25 +366,56 @@ const invalid = $derived(!panel.status.valid);
     border-radius: var(--radius-input);
   }
 
-  .condition.conflicting {
-    border-color: var(--color-error);
-  }
-
-  .condition-title,
-  .point > span {
-    flex: 1 1 10rem;
-    min-width: 0;
-  }
-
-  .condition-controls,
-  .orientation {
+  .condition {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
   }
 
+  /* One line per element where it fits: its text beside its two buttons, the text wrapping rather than the buttons. */
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .condition.conflicting {
+    border-color: var(--color-error);
+  }
+
+  .condition-title {
+    flex: 1 1 10rem;
+    min-width: 0;
+  }
+
+  .row-text {
+    overflow-wrap: break-word;
+  }
+
+  .row-name {
+    font-family: var(--font-heading);
+    font-variant-ligatures: none;
+  }
+
+  /* A construction left unfinished: a dashed outline, as the plane drawn while it is not the section yet; its wider buttons
+     below its text. */
+  .row.draft {
+    grid-template-columns: minmax(0, 1fr);
+    border-style: dashed;
+  }
+
+  .row-actions {
+    display: flex;
+    gap: var(--space-2);
+  }
+
   .condition-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
     margin-left: auto;
   }
 
@@ -606,14 +432,6 @@ const invalid = $derived(!panel.status.valid);
   .note {
     display: block;
     color: var(--color-text-muted);
-  }
-
-  /* Each part of the ratio on its row, its name beside its entry. */
-  .ratio {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: var(--space-2) var(--space-3);
   }
 
   .ratio-part {

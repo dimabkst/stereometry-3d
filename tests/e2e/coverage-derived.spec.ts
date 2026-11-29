@@ -23,6 +23,7 @@ import {
   openAllSections,
   previewViewport,
   shapeSelect,
+  shown,
   startBuilder,
 } from './helpers.ts';
 
@@ -41,7 +42,7 @@ const along = (p: Vec3, q: Vec3, m: number, n: number): Vec3 =>
 /** A value as the fields take it: twelve decimals with the Ukrainian comma, no exponent. */
 const typed = (value: number) => value.toFixed(12).replace('.', ',');
 const parsed = (text: string) => Number(text.replace(',', '.'));
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 
 /** The inclination and direction of a plane with normal n, as obliqueAxes defines them: n = (−sin α cos φ, −sin α sin φ, cos α). */
 function anglesOf(normal: Vec3): { inclination: number; direction: number } {
@@ -55,7 +56,7 @@ async function solid(page: Page, label: string, fields: Record<string, string> =
   await page.goto('/');
   await shapeSelect(page).selectOption({ label });
   await openAllSections(page);
-  for (const [field, value] of Object.entries(fields)) await entry(page, field).fill(value);
+  for (const [field, value] of Object.entries(fields)) await (await entry(page, field)).fill(value);
 }
 
 async function exported(page: Page) {
@@ -104,7 +105,7 @@ test('V35: a free plane through three points of edges with unequal ratios: its a
   const position = (100 * (dot(measured.normal as Vec3, M) - measured.extent.min)) / (measured.extent.max - measured.extent.min);
   // The typed route: the builder's three numbers, with no condition, keep the plane as typed.
   const texts = { 'Кут до площини основи': typed(inclination), 'Напрям нахилу': typed(direction), Положення: typed(position) };
-  for (const [field, value] of Object.entries(texts)) await entry(page, field).fill(value);
+  for (const [field, value] of Object.entries(texts)) await (await entry(page, field)).fill(value);
   let { section } = await exported(page);
   expect(section.inclinationDeg as number).toBeCloseTo(parsed(texts['Кут до площини основи']), 9);
   expect(section.directionDeg as number).toBeCloseTo(parsed(texts['Напрям нахилу']), 9);
@@ -136,8 +137,8 @@ test('V36: a trapezoidal prism through AB and C₁, which holds D₁, through AC
   test.setTimeout(120_000);
   const errors = collectErrors(page);
   await solid(page, 'Призма');
-  await entry(page, 'Тип основи').selectOption({ label: 'Трапеція' });
-  await entry(page, 'Зміщення X').fill('0,5');
+  await (await entry(page, 'Тип основи')).selectOption({ label: 'Трапеція' });
+  await (await entry(page, 'Зміщення X')).fill('0,5');
   await startBuilder(page);
   const choose = async (segment: string, edge: string, from: string) => {
     await clearBuilderConditions(page);
@@ -157,8 +158,8 @@ test('V36: a trapezoidal prism through AB and C₁, which holds D₁, through AC
 
   // The trapezoidal pyramid's diagonal section, since stage 5 by its builder: through S and AC.
   await solid(page, 'Піраміда');
-  await entry(page, 'Тип основи').selectOption({ label: 'Трапеція' });
-  await entry(page, 'Зміщення X').fill('0,25');
+  await (await entry(page, 'Тип основи')).selectOption({ label: 'Трапеція' });
+  await (await entry(page, 'Зміщення X')).fill('0,25');
   await startBuilder(page);
   await builderCondition(page, 'v:S', 'Площина проходить через точку');
   await builderCondition(page, 's:A-C', 'Містить відрізок');
@@ -180,8 +181,8 @@ test('V37: a cone through its apex and the chord at half the radius from the cen
   // from it towards the apex, along −X (180°), at atan(h/d) to the base.
   const [r, h, d] = [40, 80, 20];
   const inclination = (Math.atan2(h, d) * 180) / Math.PI;
-  await entry(page, 'Кут до площини основи').fill(typed(inclination));
-  await entry(page, 'Напрям нахилу').fill(typed(180));
+  await (await entry(page, 'Кут до площини основи')).fill(typed(inclination));
+  await (await entry(page, 'Напрям нахилу')).fill(typed(180));
   const { section, settings } = await exported(page);
   expect(settings.bodyDimensions).toMatchObject({ baseRadiusMm: r, heightMm: h });
   expect(section).toMatchObject({ type: 'oblique-apex', inclinationDeg: parsed(typed(inclination)), directionDeg: 180 });
@@ -251,14 +252,14 @@ test('V38, V39: a parallelepiped perpendicular to AA₁ through its point at 1 :
 test('V40: a triangular pyramid parallel to SC and AB through the point of SA at AM : MS = 1 : 2', async ({ page }) => {
   const errors = collectErrors(page);
   await solid(page, 'Піраміда');
-  await entry(page, 'Тип основи').selectOption({ label: 'Трикутник' });
+  await (await entry(page, 'Тип основи')).selectOption({ label: 'Трикутник' });
   for (const [field, value] of Object.entries({
     'Сторона AC': '1,5',
     'Кут BAC': '70',
     'Зміщення X': '0,25',
     'Зміщення Y': '0,1',
   })) {
-    await entry(page, field).fill(value);
+    await (await entry(page, field)).fill(value);
   }
   // Since the triangular pyramid's builder (stage 3), the point is a condition, not a position computed and typed in;
   // tests/audit/evidence/coverage-derived-r2.spec.ts keeps the typed route of the r2 baseline.

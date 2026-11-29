@@ -2,12 +2,16 @@ import { expect, type Page, test } from '@playwright/test';
 import {
   coneCut,
   cylinderCut,
+  figureField,
   type ModelViewerElement,
   modelViewer,
   openAllSections,
+  openFigureScreen,
   openSection,
   previewViewport,
+  sectionBar,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 /** What one animation frame shows: the camera's direction and distance, the model's extent, and the file shown. */
@@ -96,7 +100,7 @@ const orbit = (page: Page) =>
  */
 const cylinderSwitch = async (page: Page, label: string) => {
   if (label === 'Без перерізу') {
-    const remove = page.getByRole('button', { name: 'Прибрати переріз', exact: true });
+    const remove = await shown(page, page.getByRole('button', { name: 'Прибрати переріз', exact: true }));
     if (await remove.isVisible()) await remove.click();
     return;
   }
@@ -106,7 +110,7 @@ const cylinderSwitch = async (page: Page, label: string) => {
 /** A cone's former section type by its section builder (stage 8), or the section removed; see `cylinderSwitch`. */
 const coneSwitch = async (page: Page, label: string) => {
   if (label === 'Без перерізу') {
-    const remove = page.getByRole('button', { name: 'Прибрати переріз', exact: true });
+    const remove = await shown(page, page.getByRole('button', { name: 'Прибрати переріз', exact: true }));
     if (await remove.isVisible()) await remove.click();
     return;
   }
@@ -124,7 +128,7 @@ function expectSteadyCamera(frames: readonly Frame[], direction: { theta: number
 /** Chooses the connector in its group, which a section adds collapsed. */
 async function connector(page: Page, label: string): Promise<void> {
   await openSection(page, 'Кріплення');
-  await page.getByLabel('Тип кріплення', { exact: true }).selectOption({ label });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label });
 }
 
 async function openCylinder(page: Page, oblique = false): Promise<void> {
@@ -137,7 +141,7 @@ async function openCylinder(page: Page, oblique = false): Promise<void> {
     await page.getByLabel('Зміщення верхньої основи', { exact: true }).fill('1');
   }
   await openSection(page, 'Переріз');
-  await expect(page.getByText(/^Габарити: /)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^Габарити: /).first()).toBeVisible({ timeout: 30_000 });
   await expectLoaded(page);
 }
 
@@ -201,6 +205,7 @@ for (const [name, oblique] of [
       expectSteadyTransition(await framesOf(page, () => connector(page, label)), direction);
     }
     const separation = page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
+    await shown(page, separation);
     // Parts together: choosing either section shows them together from the same direction.
     expectSteadyTransition(await framesOf(page, () => separation.uncheck()), direction);
     expectSteadyCamera(await framesOf(page, () => cylinderSwitch(page, 'Паралельно основам')), direction);
@@ -232,6 +237,7 @@ for (const [name, oblique] of [
       expectSteadyTransition(await framesOf(page, () => connector(page, label)), direction);
     }
     const separation = page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
+    await shown(page, separation);
     expectSteadyTransition(await framesOf(page, () => separation.uncheck()), direction);
     expectSteadyTransition(await framesOf(page, () => field('Напрям нахилу').fill('200')), direction);
     expectSteadyTransition(await framesOf(page, () => separation.check()), direction);
@@ -278,7 +284,7 @@ for (const [name, oblique] of [
       await page.getByLabel('Зміщення вершини', { exact: true }).fill('0,5');
     }
     await openSection(page, 'Переріз');
-    await expect(page.getByText(/^Габарити: /)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/^Габарити: /).first()).toBeVisible({ timeout: 30_000 });
     await expectLoaded(page);
     await turnCamera(page);
     const direction = await orbit(page);
@@ -291,6 +297,7 @@ for (const [name, oblique] of [
       expectSteadyTransition(await framesOf(page, () => connector(page, label)), direction);
     }
     const separation = page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
+    await shown(page, separation);
     expectSteadyTransition(await framesOf(page, () => separation.uncheck()), direction);
     expectSteadyTransition(await framesOf(page, () => separation.check()), direction);
   });
@@ -310,7 +317,7 @@ for (const [name, oblique] of [
       await page.getByLabel('Зміщення вершини', { exact: true }).fill('0,5');
     }
     await openSection(page, 'Переріз');
-    await expect(page.getByText(/^Габарити: /)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/^Габарити: /).first()).toBeVisible({ timeout: 30_000 });
     await expectLoaded(page);
     await turnCamera(page);
     const direction = await orbit(page);
@@ -323,6 +330,7 @@ for (const [name, oblique] of [
       expectSteadyTransition(await framesOf(page, () => connector(page, label)), direction);
     }
     const separation = page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
+    await shown(page, separation);
     expectSteadyTransition(await framesOf(page, () => separation.uncheck()), direction);
     expectSteadyTransition(await framesOf(page, () => separation.check()), direction);
     expectSteadyCamera(await framesOf(page, () => coneSwitch(page, 'Похилий')), direction);
@@ -336,7 +344,7 @@ test('ball: its section, offset and connectors never turn the camera', async ({ 
   await shapeSelect(page).selectOption({ label: 'Куля' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await expect(page.getByText(/^Габарити: /)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^Габарити: /).first()).toBeVisible({ timeout: 30_000 });
   await expectLoaded(page);
   await turnCamera(page);
   const direction = await orbit(page);
@@ -352,12 +360,18 @@ test('ball: its section, offset and connectors never turn the camera', async ({ 
   }
   const offset = page.getByLabel('Зміщення від центра', { exact: true });
   for (const value of ['25', '-25', '0']) expectSteadyTransition(await framesOf(page, () => offset.fill(value)), direction);
+  // The connectors are on the figure's screen, where the editing on the model has ended: the parts kept together there, as
+  // the editing showed them, the separation set first on the section's screen, outside the frames recorded.
+  await sectionBar(page).getByRole('button', { name: 'Готово' }).click();
+  const separation = page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
+  await separation.uncheck();
+  await openFigureScreen(page);
   for (const label of ['Ластівчин хвіст', 'Виступ і отвір', 'Знімні штифти', 'Без кріплення']) {
     expectSteadyTransition(await framesOf(page, () => connector(page, label)), direction);
   }
-  const separation = page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
-  expectSteadyTransition(await framesOf(page, () => separation.uncheck()), direction);
+  await shown(page, separation);
   expectSteadyTransition(await framesOf(page, () => separation.check()), direction);
+  expectSteadyTransition(await framesOf(page, () => separation.uncheck()), direction);
 });
 
 test('rapid offsets of a cone end on the last one, whatever finished in between', async ({ page }) => {
@@ -366,7 +380,7 @@ test('rapid offsets of a cone end on the last one, whatever finished in between'
   await shapeSelect(page).selectOption({ label: 'Конус' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await expect(page.getByText(/^Габарити: /)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^Габарити: /).first()).toBeVisible({ timeout: 30_000 });
   await expectLoaded(page);
   await coneSwitch(page, 'Вертикальний');
   await page.waitForTimeout(300);
@@ -390,7 +404,7 @@ test('rapid offsets of a cone end on the last one, whatever finished in between'
 test('section change: the shown parts keep their placement until the new parts arrive together with theirs', async ({ page }) => {
   await openCylinder(page);
   await cylinderSwitch(page, 'Паралельно основам');
-  await expect(page.getByText(/^Габарити в зборі: /)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^Габарити в зборі: /).first()).toBeVisible({ timeout: 30_000 });
   await expectLoaded(page);
   const separated = await modelViewer(page).evaluate((element) => (element as unknown as ModelViewerElement).getDimensions().y);
   // To the uncut model: no frame shows the old parts pushed together, an extent between the two models' own.
@@ -437,7 +451,7 @@ test('rapid switching: only the latest choice ends up on screen, whatever finish
   expect(after.size[2] as number).toBeGreaterThan(0.115);
   expect(after.size[1] as number).toBeLessThan(0.085);
   expect(after.size[0] as number).toBeLessThan(0.085);
-  await expect(page.getByLabel('Зміщення від осі', { exact: true })).toBeVisible();
+  await expect(await shown(page, page.getByLabel('Зміщення від осі', { exact: true }))).toBeVisible();
 });
 
 test('narrow phone: selecting a section keeps the direction and the page fits', async ({ page }) => {

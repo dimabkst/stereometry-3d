@@ -3,6 +3,7 @@ import {
   atLinkedPlane,
   atSecondPlane,
   axisParallelOffsetLimitPercent,
+  type BoxCut,
   type BoxLikeShape,
   ballOffsetLimitPercent,
   ballRadiusMm,
@@ -10,6 +11,8 @@ import {
   boxPartMinimumMm,
   boxPlane,
   boxPlanePercents,
+  boxPlateSection,
+  boxPlateThicknessRange,
   boxSplitReach,
   boxVertices,
   CONSTRAINT_ROUNDOFF_MM,
@@ -24,6 +27,7 @@ import {
   hasFeasibleValues,
   type Interval,
   isApexChordUsable,
+  isBoxShape,
   isRoundPairSpec,
   linkedMargin,
   type MagnetIssue,
@@ -350,7 +354,8 @@ export type ToggleKey =
   | 'conePlate'
   | 'ballPartsSeparated'
   | 'ballPlate'
-  | `${BoxSolid}PartsSeparated`;
+  | `${BoxSolid}PartsSeparated`
+  | `${BoxSolid}Plate`;
 
 /** The choices picked from options. */
 export type ChoiceKey = Exclude<
@@ -558,6 +563,8 @@ const boxTexts = (solid: BoxSolid): Record<BoxNumberKey, string> => {
     PlugClearanceMm: DEFAULT_PLUG_CLEARANCE_MM,
     DowelLowerClearanceMm: DEFAULT_DOWEL_CLEARANCES_MM.lower,
     DowelUpperClearanceMm: DEFAULT_DOWEL_CLEARANCES_MM.upper,
+    PlateThicknessMm: DEFAULT_SECTION_PLATE.thicknessMm,
+    PlateMarginMm: DEFAULT_SECTION_PLATE.marginMm,
   };
   return Object.fromEntries(
     Object.entries(initial).map(([field, value]) => [`${solid}${field}`, formatDecimal(value)]),
@@ -732,6 +739,8 @@ const boxValidators = (solid: BoxSolid): Record<BoxNumberKey, (text: string, exa
     PlugClearanceMm: validateDiametralClearance,
     DowelLowerClearanceMm: validateDiametralClearance,
     DowelUpperClearanceMm: validateDiametralClearance,
+    PlateThicknessMm: validatePlateThickness,
+    PlateMarginMm: validatePlateMargin,
   };
   return Object.fromEntries(Object.entries(byField).map(([field, validate]) => [`${solid}${field}`, validate])) as Record<
     BoxNumberKey,
@@ -1080,7 +1089,13 @@ export function plateConnectorFallback(
   return { ...state, choices: { ...state.choices, [keys.connector]: 'none' } };
 }
 
-/** Whether a section plate is chosen for the shape's active cut; two parallel planes take none. */
+/**
+ * Whether a solid's two parallel planes each carry a section plate: a polyhedron's, whose plate follows each plane's own
+ * polygon. A round solid's two planes take none.
+ */
+export const platesBesideSecond = (kind: ShapeKind): boolean => isBoxSolid(kind);
+
+/** Whether a section plate is chosen for the shape's active cut; a round solid's two parallel planes take none. */
 export function plateChosen(kind: ShapeKind, choices: ParameterChoices): boolean {
   const keys = sectionKeys[kind];
   const plate = keys?.plate;
@@ -1090,7 +1105,7 @@ export function plateChosen(kind: ShapeKind, choices: ParameterChoices): boolean
     choices[plate.toggle] &&
     section !== undefined &&
     section !== 'shared-generatrix' &&
-    !secondCutChosen(kind, choices)
+    (platesBesideSecond(kind) || !secondCutChosen(kind, choices))
   );
 }
 
@@ -1596,7 +1611,7 @@ function boxChecks(
   edits: ConnectorEdits | undefined,
 ): SectionCheck {
   const scale = { longestDimensionMm };
-  const { connector: _connector, ...spec } = section;
+  const { connector: _connector, plate: _plate, ...spec } = section;
   const vertices = boxVertices(shape, scale);
   const plane = boxPlane(vertices, spec);
   const span = plane.extent.max - plane.extent.min;
@@ -1626,7 +1641,12 @@ function boxChecks(
         'Розсуньте перерізи або збільште модель.',
     };
   }
-  return pairedConnectorChecks(keys, shape, longestDimensionMm, section, edits, {});
+  // Each plane's plate, checked with both planes, before the connector at each.
+  const plate = plateChecks(keys, shape, longestDimensionMm, section);
+  if (plate?.errors !== undefined) return { errors: plate.errors, ranges: plate.ranges };
+  const paired = pairedConnectorChecks(keys, shape, longestDimensionMm, section, edits, plate?.ranges ?? {});
+  const withRanges: SectionCheck = { ...paired, ranges: { ...plate?.ranges, ...paired.ranges } };
+  return plate?.clipped === undefined ? withRanges : { ...withRanges, plateClipped: plate.clipped };
 }
 
 const HORIZONTAL_NORMAL_ROUNDOFF = 1e-9;
@@ -1701,13 +1721,69 @@ const withoutPlate = (section: Section): Section => {
   return plane as Section;
 };
 
+/** The same for a polyhedron's two parallel planes, whose plates must also leave the part between them. */
+export const PLATES_UNAVAILABLE_MESSAGE =
+  'Січні пластини тут не вміщуються: навіть найтонші залишили б одну з частин замалою для друку. Розсуньте перерізи чи ' +
+  'відсуньте їх від країв, збільште найбільший габарит або вимкніть пластину.';
+
 /**
- * A section plate on any cut of a solid that offers one, and the connector's checks, which already read the plate: each part's
- * face lies half of it from the plane, along the plane's normal. The thicknesses that leave both parts their thickness are a
- * range of every valid cut, also while the plate is off, so that the switch says when none fits. Nothing is moved to make the
- * plate fit, and it is never left out silently: a thickness beyond the range, or a cut where none fits, is the thickness
- * field's error.
+ * A section plate's own checks on any cut of a solid that offers one: each part's face lies half of it from the plane, along
+ * the plane's normal. The thicknesses that leave every part its thickness, beside a polyhedron's second plane the part between
+ * the plates too, are a range of every valid cut, also while the plate is off, so that the switch says when none fits. Nothing
+ * is moved to make the plate fit, and it is never left out silently: a thickness beyond the range, or a cut where none fits, is
+ * the thickness field's error. Undefined for a solid that offers no plate.
  */
+function plateChecks(
+  keys: SectionKeys,
+  shape: SectionedShape,
+  longestDimensionMm: number,
+  section: Section,
+): { readonly ranges: SectionRanges; readonly errors?: ParameterErrors; readonly clipped?: boolean } | undefined {
+  const plate = plateKeysOf(keys);
+  if (plate === undefined) return undefined;
+  const scale = { longestDimensionMm };
+  const plane = cutOfSection(withoutPlate(section));
+  const box = isBoxShape(shape);
+  const range = box
+    ? boxPlateThicknessRange(shape, scale, plane as BoxCut)
+    : plateThicknessRange(shape as PlatedShape, scale, plane as Exclude<typeof plane, { plate: unknown }>);
+  const fits = range.min <= range.max + CONSTRAINT_ROUNDOFF_MM;
+  const ranges: SectionRanges = { [plate.thickness]: fits ? range : null };
+  const chosen = 'plate' in section ? section.plate : undefined;
+  if (chosen === undefined) return { ranges };
+  ranges[plate.margin] = SECTION_PLATE_MARGIN_LIMITS;
+  const parallel = section.type === 'parallel-to-bases';
+  const paired = box && 'secondPositionPercent' in section && section.secondPositionPercent !== undefined;
+  if (!fits) {
+    const message = paired
+      ? PLATES_UNAVAILABLE_MESSAGE
+      : parallel
+        ? PLATE_UNAVAILABLE_MESSAGE
+        : PLATE_UNAVAILABLE_ELSEWHERE_MESSAGE;
+    return { errors: { [plate.thickness]: message }, ranges };
+  }
+  if (chosen.thicknessMm > range.max + CONSTRAINT_ROUNDOFF_MM) {
+    const shown = physicalRange(range, PLATE_THICKNESS_INCREMENT_MM) ?? { ...range, increment: PLATE_THICKNESS_INCREMENT_MM };
+    return {
+      errors: {
+        [plate.thickness]:
+          `За цього ${parallel ? 'положення перерізу' : paired ? 'положення перерізів' : 'перерізу'} допустимо від ` +
+          `${formatMillimetres(shown.min)} мм до ${formatMillimetres(shown.max)} мм: ` +
+          (paired ? 'усі частини мають лишатися придатними до друку.' : 'кожна частина має лишатися не тоншою за 1,2 мм.'),
+      },
+      ranges,
+    };
+  }
+  // A polyhedron's plates follow each plane's own polygon: either may reach below the base.
+  const geometries = box
+    ? [section, ...(paired ? [atSecondPlane(section)] : [])].map((view) =>
+        sectionPlateGeometry(boxPlateSection(shape, scale, cutOfSection(view) as BoxCut)),
+      )
+    : [sectionPlateGeometry(plateSection(shape, scale, cutOfSection(section) as PlateCut))];
+  return { ranges, clipped: geometries.some((geometry) => geometry.clippedAtBase) };
+}
+
+/** A section plate on any cut of a solid that offers one, see `plateChecks`, and the connector's checks, which already read it. */
 function connectorChecks(
   keys: SectionKeys,
   shape: SectionedShape,
@@ -1715,39 +1791,14 @@ function connectorChecks(
   section: Section,
   edits: ConnectorEdits | undefined,
 ): SectionCheck | undefined {
-  const plate = plateKeysOf(keys);
+  const plate = plateChecks(keys, shape, longestDimensionMm, section);
   if (plate === undefined) return jointChecks(keys, shape, longestDimensionMm, section, edits);
-  const plane = cutOfSection(withoutPlate(section));
-  const range = plateThicknessRange(
-    shape as PlatedShape,
-    { longestDimensionMm },
-    plane as Exclude<typeof plane, { plate: unknown }>,
-  );
-  const fits = range.min <= range.max + CONSTRAINT_ROUNDOFF_MM;
-  const ranges: SectionRanges = { [plate.thickness]: fits ? range : null };
-  const chosen = 'plate' in section ? section.plate : undefined;
-  const withRanges = (joint: SectionCheck | undefined): SectionCheck =>
+  const { ranges } = plate;
+  if (plate.errors !== undefined) return { errors: plate.errors, ranges };
+  const joint = jointChecks(keys, shape, longestDimensionMm, section, edits);
+  const withRanges: SectionCheck =
     joint === undefined ? { errors: {}, ranges } : { ...joint, ranges: { ...ranges, ...joint.ranges } };
-  if (chosen === undefined) return withRanges(jointChecks(keys, shape, longestDimensionMm, section, edits));
-  ranges[plate.margin] = SECTION_PLATE_MARGIN_LIMITS;
-  const parallel = section.type === 'parallel-to-bases';
-  if (!fits) {
-    return { errors: { [plate.thickness]: parallel ? PLATE_UNAVAILABLE_MESSAGE : PLATE_UNAVAILABLE_ELSEWHERE_MESSAGE }, ranges };
-  }
-  if (chosen.thicknessMm > range.max + CONSTRAINT_ROUNDOFF_MM) {
-    const shown = physicalRange(range, PLATE_THICKNESS_INCREMENT_MM) ?? { ...range, increment: PLATE_THICKNESS_INCREMENT_MM };
-    return {
-      errors: {
-        [plate.thickness]:
-          `За цього ${parallel ? 'положення перерізу' : 'перерізу'} допустимо від ${formatMillimetres(shown.min)} мм до ` +
-          `${formatMillimetres(shown.max)} мм: кожна частина має лишатися не тоншою за 1,2 мм.`,
-      },
-      ranges,
-    };
-  }
-  const scale = { longestDimensionMm };
-  const geometry = sectionPlateGeometry(plateSection(shape, scale, cutOfSection(section) as PlateCut));
-  return { ...withRanges(jointChecks(keys, shape, longestDimensionMm, section, edits)), plateClipped: geometry.clippedAtBase };
+  return plate.clipped === undefined ? withRanges : { ...withRanges, plateClipped: plate.clipped };
 }
 
 /** The magnet connector from its fields, as the specification takes it. */
@@ -2534,19 +2585,24 @@ type SectionKeys = {
   readonly magnet: MagnetKeys;
   /** The section plate of a solid that offers one, on any of its cuts: the switch, the thickness and the margin. */
   readonly plate?: {
-    readonly toggle: 'cylinderPlate' | 'conePlate' | 'ballPlate';
-    readonly thickness: 'cylinderPlateThicknessMm' | 'conePlateThicknessMm' | 'ballPlateThicknessMm';
-    readonly margin: 'cylinderPlateMarginMm' | 'conePlateMarginMm' | 'ballPlateMarginMm';
+    readonly toggle: 'cylinderPlate' | 'conePlate' | 'ballPlate' | `${BoxSolid}Plate`;
+    readonly thickness:
+      | 'cylinderPlateThicknessMm'
+      | 'conePlateThicknessMm'
+      | 'ballPlateThicknessMm'
+      | `${BoxSolid}PlateThicknessMm`;
+    readonly margin: 'cylinderPlateMarginMm' | 'conePlateMarginMm' | 'ballPlateMarginMm' | `${BoxSolid}PlateMarginMm`;
   };
 };
 
-/** A polyhedron's section fields, like any other solid's: its connector's. */
+/** A polyhedron's section fields, like any other solid's: its connector's and its section plate's. */
 function boxSectionKeys(solid: BoxSolid): SectionKeys {
   const box = boxKeysOf(solid);
   return {
     choice: box.Section,
     secondCut: { toggle: box.SecondCut },
     separated: box.PartsSeparated,
+    plate: { toggle: box.Plate, thickness: box.PlateThicknessMm, margin: box.PlateMarginMm },
     connector: box.Connector,
     dovetailEntrance: box.DovetailEntrance,
     dovetail: { size: box.DovetailSize, length: box.DovetailLengthPercent, clearance: box.DovetailClearanceMm },
@@ -3251,7 +3307,8 @@ export type ParameterState = {
 export function commitConnectorEdit(kind: ShapeKind, state: ParameterState, request: ModelRequest | undefined): ParameterState {
   const keys = sectionKeys[kind];
   const status = request?.connectorStatus;
-  const type = activeConnector(kind, state.choices);
+  // The section as the request made it: a builder's construction sets it there, while the stored choice says none.
+  const type = activeConnector(kind, request?.choices ?? state.choices);
   const fitted = type === 'plug' || type === 'dowel' || type === 'twist';
   if (keys === undefined || !fitted || status?.unavailable !== undefined) return state;
   const current = state.connectorEdits?.[kind];
@@ -3321,9 +3378,9 @@ function inactiveSectionKeys(kind: ShapeKind, choices: ParameterChoices): (keyof
   const plate = keys.plate;
   const second = keys.secondCut;
   const twoPlanes = second !== undefined && choices[second.toggle];
-  // Beside a second plane, or planes through a shared generatrix, the plate's switch is off, and its fields with it.
+  // Beside a round solid's second plane, or planes through a shared generatrix, the plate's switch is off, and its fields with it.
   const plateFields =
-    plate === undefined || twoPlanes || section === 'shared-generatrix'
+    plate === undefined || (twoPlanes && !platesBesideSecond(kind)) || section === 'shared-generatrix'
       ? []
       : [plate.toggle, ...(choices[plate.toggle] ? [plate.thickness, plate.margin] : [])];
   // The ball's planes are its fields; a builder's come from its construction, its second plane's switch derived from it.

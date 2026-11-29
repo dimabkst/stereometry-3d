@@ -243,12 +243,18 @@ describe('the colours of a section’s planes in the preview', () => {
     expect(SECTION_COLORS).toEqual(['#f7bb6b', '#2ed1a2']);
     const pairs: ModelSpecInput[] = [
       { shape: { kind: 'ball' }, scale: M80, section: { type: 'horizontal', offsetPercent: -30, secondOffsetPercent: 30 } },
-      specOf({ kind: 'cube' }, { type: 'face-parallel', face: 'ABCD', positionPercent: 70, secondPositionPercent: 30 }),
+      specOf(
+        { kind: 'cube' },
+        { type: 'inclined', inclinationDeg: 0, directionDeg: 0, positionPercent: 70, secondPositionPercent: 30 },
+      ),
       specOf(
         { kind: 'prism', baseType: 'regular', baseSides: 5, heightRatio: 2, offsetXRatio: 0.3, offsetYRatio: 0 },
-        { type: 'face-parallel', face: 'ABCDE', positionPercent: 30, secondPositionPercent: 60 },
+        { type: 'inclined', inclinationDeg: 0, directionDeg: 0, positionPercent: 30, secondPositionPercent: 60 },
       ),
-      specOf({ kind: 'tetrahedron' }, { type: 'face-parallel', face: 'ABC', positionPercent: 25, secondPositionPercent: 50 }),
+      specOf(
+        { kind: 'tetrahedron' },
+        { type: 'inclined', inclinationDeg: 0, directionDeg: 0, positionPercent: 25, secondPositionPercent: 50 },
+      ),
       specOf(RIGHT_CONE, { type: 'oblique-apex', inclinationDeg: 80, directionDeg: 0, secondPositionPercent: 25 }),
     ];
     for (const spec of pairs) {

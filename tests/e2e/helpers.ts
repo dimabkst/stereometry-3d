@@ -41,18 +41,62 @@ export async function expectPreviewOf(page: Page, summary: string): Promise<void
   await expect(downloadButton(page)).toBeEnabled();
 }
 
-/** A collapsible group of the sidebar, such as "Основа" or "Нахил", by its title. */
+/** A collapsible group of the sidebar, such as "Основа" or "Нахил", by its title; "Переріз" is the section's own screen. */
 export const parameterSection = (page: Page, title: string) =>
-  page
-    .getByRole('complementary', { name: 'Налаштування моделі' })
-    .locator('details')
-    .filter({
-      has: page.locator('summary').filter({ hasText: new RegExp(`^${title}`) }),
-    });
+  title === 'Переріз'
+    ? page.locator('[data-screen="section"]')
+    : page
+        .getByRole('complementary', { name: 'Налаштування моделі' })
+        .locator('details')
+        .filter({
+          has: page.locator('summary').filter({ hasText: new RegExp(`^${title}`) }),
+        });
 
-/** Opens the group, such as "Нахил", unless it is open already; every group starts collapsed. */
+/** The section's title and state as shown: its entry among the figure's groups, or its own screen's header. */
+export const sectionStatus = (page: Page) => page.locator('[data-section-status]').filter({ visible: true });
+
+/** The problems beside the preview: an item by its title, the field's label, and the way to that field. */
+export const problemAction = (page: Page, title: string) =>
+  page
+    .getByRole('status', { name: 'Проблеми моделі' })
+    .getByRole('listitem')
+    .filter({ hasText: title })
+    .getByRole('button', { name: 'Показати поле' });
+
+/** The section's bar, at the top of the section's own screen while it is shown. */
+export const sectionBar = (page: Page) => page.getByRole('group', { name: 'Переріз', exact: true });
+
+/** The section's screen, from its entry among the figure's groups, unless it is shown already; a section must exist. */
+export async function openSectionScreen(page: Page): Promise<void> {
+  if (await sectionBar(page).isVisible()) return;
+  await page
+    .getByRole('complementary', { name: 'Налаштування моделі' })
+    .getByRole('button', { name: /^Переріз/ })
+    .click();
+  await expect(sectionBar(page)).toBeVisible();
+}
+
+/** The figure's parameters' screen, from the section's by «← Параметри фігури», unless it is shown already. */
+export async function openFigureScreen(page: Page): Promise<void> {
+  const back = sectionBar(page).getByRole('button', { name: 'Параметри фігури' });
+  if (await back.isVisible()) await back.click();
+  await expect(page.getByRole('heading', { name: 'Параметри фігури' })).toBeVisible();
+}
+
+/**
+ * Opens the group, such as "Нахил", unless it is open already; every group starts collapsed. "Переріз" is a screen of its own,
+ * and a figure's group is on the figure's screen.
+ */
 export async function openSection(page: Page, title: string): Promise<void> {
+  if (title === 'Переріз') {
+    if (await sectionBar(page).isVisible()) return;
+    const add = page.getByRole('button', { name: 'Додати переріз', exact: true });
+    if (await add.isVisible()) return;
+    await openSectionScreen(page);
+    return;
+  }
   const section = parameterSection(page, title);
+  if (!(await section.isVisible())) await openFigureScreen(page);
   if ((await section.getAttribute('open')) === null) await section.locator('summary').click();
   await expect(section).toHaveAttribute('open', '');
 }
@@ -64,7 +108,10 @@ export async function openSection(page: Page, title: string): Promise<void> {
  */
 export async function openAllSections(page: Page): Promise<void> {
   const scrollY = await page.evaluate(() => window.scrollY);
-  const closed = page.getByRole('complementary', { name: 'Налаштування моделі' }).locator('details:not([open]) > summary');
+  const closed = page
+    .getByRole('complementary', { name: 'Налаштування моделі' })
+    .locator('details:not([open]) > summary')
+    .filter({ visible: true });
   for (let count = await closed.count(); count > 0; count = await closed.count()) await closed.first().click();
   await page.evaluate((y) => window.scrollTo(0, y), scrollY);
 }
@@ -146,14 +193,58 @@ export const hasNoHorizontalOverflow = (page: Page): Promise<boolean> =>
  * The section builder shown (the cube's, a triangular pyramid's or the tetrahedron's), by the prefix of its elements' ids; its
  * steps below are the panel's ordinary controls, so that the cases reach every construction the way a user does.
  */
-export const builderId = async (page: Page): Promise<string> =>
-  ((await page.locator('[id$="-builder-status"]').first().getAttribute('id')) as string).replace(/-status$/, '');
+export async function builderId(page: Page): Promise<string> {
+  await openSectionScreen(page);
+  return ((await page.locator('[id$="-builder-status"]').first().getAttribute('id')) as string).replace(/-status$/, '');
+}
 
-/** "Додати переріз", unless a section is there already. */
+/**
+ * A control on the sidebar's screen that has it: shown already, or found on the figure's screen, its collapsed groups opened, or
+ * else on the section's screen while a section exists. Leaving the section's screen ends its picking, as the page does.
+ */
+export async function shown(page: Page, target: Locator): Promise<Locator> {
+  // A control about to appear on the screen shown, such as «Готово» just after «Обирати на моделі», is waited for there first.
+  await target
+    .first()
+    .waitFor({ state: 'visible', timeout: 1500 })
+    .catch(() => undefined);
+  if (await target.first().isVisible()) return target;
+  const entry = page.getByRole('complementary', { name: 'Налаштування моделі' }).getByRole('button', { name: /^Переріз/ });
+  const onSection = await sectionBar(page).isVisible();
+  if (onSection) await openFigureScreen(page);
+  if (!(await target.first().isVisible())) await openAllSections(page);
+  if (await target.first().isVisible()) return target;
+  if (await entry.isVisible()) await openSectionScreen(page);
+  return target;
+}
+
+/** A field of the figure's parameters, connectors among them, on its screen, which is shown first. */
+export async function figureField(page: Page, label: string): Promise<Locator> {
+  await openFigureScreen(page);
+  const field = page.getByLabel(label, { exact: true });
+  if (!(await field.first().isVisible())) await openAllSections(page);
+  return field;
+}
+
+/** A field of the section, on its own screen, which is shown first. */
+export async function sectionField(page: Page, label: string): Promise<Locator> {
+  await openSectionScreen(page);
+  return page.getByLabel(label, { exact: true });
+}
+
+/** «Скинути параметри фігури», on the figure's screen, which is shown first. */
+export async function resetButton(page: Page): Promise<Locator> {
+  await openFigureScreen(page);
+  return page.getByRole('button', { name: 'Скинути параметри фігури' });
+}
+
+/** "Додати переріз", which opens the section's screen; or that screen, if a section is there already. */
 export async function startBuilder(page: Page): Promise<void> {
-  await openSection(page, 'Переріз');
+  if (await sectionBar(page).isVisible()) return;
   const add = page.getByRole('button', { name: 'Додати переріз', exact: true });
   if (await add.isVisible()) await add.click();
+  else await openSectionScreen(page);
+  await expect(sectionBar(page)).toBeVisible();
 }
 
 /** An element chosen from the list, by its key (v:S, s:A-B, f:ABC, h:…) or its label, and a relation added for it. */
@@ -191,6 +282,7 @@ export async function builderEdgePoint(page: Page, edge: string, from: string, r
 
 /** Every condition removed, the plane left where it is; the points and helpers stay. */
 export async function clearBuilderConditions(page: Page): Promise<void> {
+  await openSectionScreen(page);
   const removals = page.getByRole('button', { name: /^Видалити умову/ });
   while ((await removals.count()) > 0) await removals.first().click();
 }

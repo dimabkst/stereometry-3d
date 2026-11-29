@@ -6,13 +6,17 @@ import {
   collectErrors,
   cylinderCut,
   dimensionsLine,
+  figureField,
   type ModelViewerElement,
   modelViewer,
   openAllSections,
   openSection,
   parameterSection,
   previewViewport,
+  resetButton,
+  sectionStatus,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 const POSITION = 'Точка на осі від нижньої основи';
@@ -20,9 +24,9 @@ const ANGLE = 'Кут до площини основи';
 const DIRECTION = 'Напрям нахилу';
 
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
-const slider = (page: Page, label: string) => page.getByRole('slider', { name: `${label}: повзунок`, exact: true });
-const separation = (page: Page) => page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
+const slider = (page: Page, label: string) => shown(page, page.getByRole('slider', { name: `${label}: повзунок`, exact: true }));
+const separation = (page: Page) => shown(page, page.getByRole('checkbox', { name: 'Розсунути частини', exact: true }));
 
 async function chooseOblique(page: Page): Promise<void> {
   await page.goto('/');
@@ -69,12 +73,12 @@ test('cylinder: an oblique section starts at the default plane and exports two p
   const errors = collectErrors(page);
   await chooseOblique(page);
   await expectReady(page);
-  await expect(entry(page, POSITION)).toHaveValue('50');
-  await expect(entry(page, ANGLE)).toHaveValue('45');
-  await expect(entry(page, DIRECTION)).toHaveValue('0');
-  await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('один переріз');
+  await expect(await entry(page, POSITION)).toHaveValue('50');
+  await expect(await entry(page, ANGLE)).toHaveValue('45');
+  await expect(await entry(page, DIRECTION)).toHaveValue('0');
+  await expect(sectionStatus(page)).toContainText('один переріз');
   // Since stage 7 the cylinder has its section builder, no list of section types.
-  await expect(entry(page, 'Тип перерізу')).toHaveCount(0);
+  await expect(page.getByLabel('Тип перерізу', { exact: true })).toHaveCount(0);
   const { names, objects } = await download(page);
   expect(names).toEqual(['cylinder-part-1', 'cylinder-part-2']);
   // Each part stands on the base it kept: 80 mm wide and deep, and the cut's ends rise to the whole height.
@@ -92,24 +96,24 @@ test('its fields keep the slider’s bounds and steps, and typed values within t
   await chooseOblique(page);
   await expectReady(page);
   await page.getByRole('button', { name: `${ANGLE}: збільшити`, exact: true }).click();
-  await expect(entry(page, ANGLE)).toHaveValue('50');
+  await expect(await entry(page, ANGLE)).toHaveValue('50');
   await page.getByRole('button', { name: `${POSITION}: зменшити`, exact: true }).click();
-  await expect(entry(page, POSITION)).toHaveValue('45');
-  await entry(page, ANGLE).fill('47,5');
+  await expect(await entry(page, POSITION)).toHaveValue('45');
+  await (await entry(page, ANGLE)).fill('47,5');
   await expectReady(page);
   await page.getByRole('button', { name: `${ANGLE}: збільшити`, exact: true }).click();
-  await expect(entry(page, ANGLE)).toHaveValue('50');
+  await expect(await entry(page, ANGLE)).toHaveValue('50');
   // The builder's angle runs from 0°, parallel to the bases, to 90°; a value beyond is refused where it is typed.
-  await entry(page, ANGLE).fill('91');
-  await expect(page.getByText('Допустимі значення — від 0 до 90.')).toBeVisible();
-  await entry(page, ANGLE).fill('60');
+  await (await entry(page, ANGLE)).fill('91');
+  await expect(page.getByText('Допустимі значення — від 0 до 90.').first()).toBeVisible();
+  await (await entry(page, ANGLE)).fill('60');
   // The axis's point of a plane that still cuts the cylinder at this angle; far beyond it, the plane would miss it.
-  await entry(page, POSITION).fill('-1000');
-  await expect(page.getByText(/^Допустимі значення — від -?\d+ до \d+\.$/)).toBeVisible();
-  await entry(page, POSITION).fill('70');
-  await entry(page, DIRECTION).fill('361');
-  await expect(page.getByText('Допустимі значення — від 0 до 360.')).toBeVisible();
-  await entry(page, DIRECTION).fill('360');
+  await (await entry(page, POSITION)).fill('-1000');
+  await expect(page.getByText(/^Допустимі значення — від -?\d+ до \d+\.$/).first()).toBeVisible();
+  await (await entry(page, POSITION)).fill('70');
+  await (await entry(page, DIRECTION)).fill('361');
+  await expect(page.getByText('Допустимі значення — від 0 до 360.').first()).toBeVisible();
+  await (await entry(page, DIRECTION)).fill('360');
   await expectReady(page);
   const { section } = await download(page);
   expect(section).toEqual({ type: 'oblique', positionPercent: 70, inclinationDeg: 60, directionDeg: 0 });
@@ -121,17 +125,17 @@ test('the direction: 360° stays on the slider, its model is the one of 0°, and
   await chooseOblique(page);
   await expectReady(page);
   const { objects: start } = await download(page);
-  await slider(page, DIRECTION).focus();
+  await (await slider(page, DIRECTION)).focus();
   await page.keyboard.press('End');
-  await expect(entry(page, DIRECTION)).toHaveValue('360');
+  await expect(await entry(page, DIRECTION)).toHaveValue('360');
   // The same model: it stays ready, and the file is the same one.
   await expectReady(page);
-  await expect(entry(page, DIRECTION)).toHaveValue('360');
+  await expect(await entry(page, DIRECTION)).toHaveValue('360');
   const { objects: end } = await download(page);
   expect(end.map(({ volume }) => volume)).toEqual(start.map(({ volume }) => volume));
-  await slider(page, DIRECTION).focus();
+  await (await slider(page, DIRECTION)).focus();
   await page.keyboard.press('ArrowLeft');
-  await expect(entry(page, DIRECTION)).toHaveValue('355');
+  await expect(await entry(page, DIRECTION)).toHaveValue('355');
   await expectReady(page);
 });
 
@@ -140,18 +144,18 @@ test('a plane that contains the whole axis has no point of it to give: its offse
 }) => {
   await chooseOblique(page);
   await openSection(page, 'Нахил');
-  await entry(page, 'Зміщення верхньої основи').fill('2');
+  await (await entry(page, 'Зміщення верхньої основи')).fill('2');
   await expectReady(page, '80 × 40 × 40 мм');
   // At 45°, rising along +X, the plane through the axis's midpoint holds the whole axis of this cylinder: parallel to it, its
   // field is the offset from the axis, 0, not a point of the axis.
-  await expect(entry(page, POSITION)).toHaveCount(0);
-  await expect(entry(page, 'Зміщення від осі')).toHaveValue('0');
+  await expect(page.getByLabel(POSITION, { exact: true })).toHaveCount(0);
+  await expect(await entry(page, 'Зміщення від осі')).toHaveValue('0');
   const { objects, section } = await download(page);
   expect(section).toMatchObject({ type: 'axis-parallel', offsetPercent: 0 });
   expect((objects[0]?.volume ?? 0) / (objects[1]?.volume ?? 1)).toBeCloseTo(1, 3);
-  await entry(page, ANGLE).fill('50');
-  await expect(entry(page, 'Зміщення від осі')).toHaveCount(0);
-  await expect(entry(page, POSITION)).toBeEnabled();
+  await (await entry(page, ANGLE)).fill('50');
+  await expect(page.getByLabel('Зміщення від осі', { exact: true })).toHaveCount(0);
+  await expect(await entry(page, POSITION)).toBeEnabled();
 });
 
 for (const [connector, count, objectCount] of [
@@ -164,10 +168,10 @@ for (const [connector, count, objectCount] of [
   test(`${connector}${count === undefined ? '' : ` × ${count}`}: separate objects in a turned plane`, async ({ page }) => {
     const errors = collectErrors(page);
     await chooseOblique(page);
-    await entry(page, DIRECTION).fill('60');
+    await (await entry(page, DIRECTION)).fill('60');
     await expectReady(page);
-    await entry(page, 'Тип кріплення').selectOption({ label: connector });
-    if (count !== undefined) await entry(page, 'Кількість').selectOption({ label: count });
+    await (await figureField(page, 'Тип кріплення')).selectOption({ label: connector });
+    if (count !== undefined) await (await entry(page, 'Кількість')).selectOption({ label: count });
     await expectReady(page);
     const { objects, names } = await download(page);
     expect(objects).toHaveLength(objectCount);
@@ -179,44 +183,44 @@ for (const [connector, count, objectCount] of [
 test('the connector’s fields are in millimetres of the actual section, and name the parts by number', async ({ page }) => {
   await chooseOblique(page);
   await expectReady(page);
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Ластівчин хвіст' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Ластівчин хвіст' });
   // 50 % of the section's 113,137 mm along the plane.
-  await expect(entry(page, 'Довжина виступу, мм')).toHaveValue('56,569');
-  await expect(parameterSection(page, 'Кріплення').getByText('Як працює кріплення?')).toBeVisible();
-  await parameterSection(page, 'Кріплення').getByText('Як працює кріплення?').click();
-  await expect(parameterSection(page, 'Кріплення').getByText(/вниз по схилу до упора/)).toBeVisible();
+  await expect(await entry(page, 'Довжина виступу, мм')).toHaveValue('56,569');
+  await expect((await shown(page, parameterSection(page, 'Кріплення'))).getByText('Як працює кріплення?')).toBeVisible();
+  await (await shown(page, parameterSection(page, 'Кріплення'))).getByText('Як працює кріплення?').click();
+  await expect((await shown(page, parameterSection(page, 'Кріплення'))).getByText(/вниз по схилу до упора/)).toBeVisible();
   // A flatter plane has a shorter section: the stored percentage keeps the tongue's share.
-  await entry(page, ANGLE).fill('30');
+  await (await entry(page, ANGLE)).fill('30');
   await expectReady(page);
-  await expect(entry(page, 'Довжина виступу, мм')).toHaveValue('46,188');
-  await entry(page, 'Довжина виступу, мм').fill('300');
-  await expect(parameterSection(page, 'Кріплення').getByText(/Зараз допустимо від/)).toBeVisible();
+  await expect(await entry(page, 'Довжина виступу, мм')).toHaveValue('46,188');
+  await (await entry(page, 'Довжина виступу, мм')).fill('300');
+  await expect((await shown(page, parameterSection(page, 'Кріплення'))).getByText(/Зараз допустимо від/)).toBeVisible();
   await expect(partsButton(page)).toBeDisabled();
 });
 
 test('a new maximum dimension keeps the plane, and a reset restores its defaults with the size kept', async ({ page }) => {
   await chooseOblique(page);
-  await entry(page, POSITION).fill('35');
-  await entry(page, ANGLE).fill('55');
-  await entry(page, DIRECTION).fill('120');
+  await (await entry(page, POSITION)).fill('35');
+  await (await entry(page, ANGLE)).fill('55');
+  await (await entry(page, DIRECTION)).fill('120');
   await expectReady(page);
   const { objects: small } = await download(page);
-  await entry(page, 'Найбільший габарит').fill('160');
+  await (await entry(page, 'Найбільший габарит')).fill('160');
   await expectReady(page, '160 × 160 × 160 мм');
-  await expect(entry(page, POSITION)).toHaveValue('35');
-  await expect(entry(page, ANGLE)).toHaveValue('55');
-  await expect(entry(page, DIRECTION)).toHaveValue('120');
+  await expect(await entry(page, POSITION)).toHaveValue('35');
+  await expect(await entry(page, ANGLE)).toHaveValue('55');
+  await expect(await entry(page, DIRECTION)).toHaveValue('120');
   const { objects: large } = await download(page);
   // Twice the size holds eight times the volume, within what the finer circle adds.
   expect((large[0]?.volume ?? 0) / (small[0]?.volume ?? 1)).toBeCloseTo(8, 1);
-  await page.getByRole('button', { name: 'Скинути параметри фігури' }).click();
-  await expect(entry(page, 'Найбільший габарит')).toHaveValue('160');
+  await (await resetButton(page)).click();
+  await expect(await entry(page, 'Найбільший габарит')).toHaveValue('160');
   await expect(page.getByRole('button', { name: 'Додати переріз', exact: true })).toBeVisible();
   await cylinderCut(page, 'Похилий');
   await openAllSections(page);
-  await expect(entry(page, POSITION)).toHaveValue('50');
-  await expect(entry(page, ANGLE)).toHaveValue('45');
-  await expect(entry(page, DIRECTION)).toHaveValue('0');
+  await expect(await entry(page, POSITION)).toHaveValue('50');
+  await expect(await entry(page, ANGLE)).toHaveValue('45');
+  await expect(await entry(page, DIRECTION)).toHaveValue('0');
 });
 
 test('separating moves part 2 along the normal, or the tongue’s part uphill, and only in the preview', async ({ page }) => {
@@ -228,10 +232,10 @@ test('separating moves part 2 along the normal, or the tongue’s part uphill, a
   const separated = await viewerSize(page);
   expect(separated[0]).toBeCloseTo(80 + gap + lift, 0);
   expect(separated[1]).toBeCloseTo(80 + gap + lift, 0);
-  await separation(page).uncheck();
+  await (await separation(page)).uncheck();
   await expect.poll(async () => (await viewerSize(page))[0]).toBeLessThan(85);
-  await separation(page).check();
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Ластівчин хвіст' });
+  await (await separation(page)).check();
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Ластівчин хвіст' });
   await expectReady(page);
   // Uphill along (cos 45°, 0, sin 45°), past the end of the groove: far beyond the normal's gap, both ways up.
   await expect.poll(async () => (await viewerSize(page))[0], { timeout: 30_000 }).toBeGreaterThan(110);
@@ -244,13 +248,13 @@ test('on a narrow phone every field is reachable and the page fits', async ({ pa
   await page.setViewportSize({ width: 390, height: 844 });
   await chooseOblique(page);
   await expectReady(page);
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Знімні штифти' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Знімні штифти' });
   await expectReady(page);
   for (const label of [POSITION, ANGLE, DIRECTION]) {
-    await entry(page, label).scrollIntoViewIfNeeded();
-    await expect(entry(page, label)).toBeInViewport();
-    await slider(page, label).scrollIntoViewIfNeeded();
-    await expect(slider(page, label)).toBeInViewport();
+    await (await entry(page, label)).scrollIntoViewIfNeeded();
+    await expect(await entry(page, label)).toBeInViewport();
+    await (await slider(page, label)).scrollIntoViewIfNeeded();
+    await expect(await slider(page, label)).toBeInViewport();
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });

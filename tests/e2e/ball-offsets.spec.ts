@@ -9,10 +9,12 @@ import { readThreeMf, readThreeMfPart } from '../../packages/engine/src/export/t
 import { findMeshDefects, measureMesh } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  figureField,
   hasNoHorizontalOverflow,
   openAllSections,
   previewViewport,
   shapeSelect,
+  shown,
   startBuilder,
 } from './helpers.ts';
 
@@ -28,7 +30,7 @@ const capShare = (s: number) => {
   return (h * h * (3 - h)) / 4;
 };
 
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 
 async function openBall(page: Page): Promise<void> {
   await page.goto('/');
@@ -65,9 +67,9 @@ test('A: «Додати переріз» starts through the centre at 0 %: equal
 }) => {
   const errors = collectErrors(page);
   await openBall(page);
-  await expect(entry(page, OFFSET)).toHaveValue('0');
+  await expect(await entry(page, OFFSET)).toHaveValue('0');
   for (const label of ['Тип перерізу', 'Кут до площини Oxy', 'Напрям нахилу', 'Зі списку']) {
-    await expect(entry(page, label)).toHaveCount(0);
+    await expect(page.getByLabel(label, { exact: true })).toHaveCount(0);
   }
   const file = await exported(page);
   expect(file.names).toEqual(['ball-lower-part', 'ball-upper-part']);
@@ -76,8 +78,8 @@ test('A: «Додати переріз» starts through the centre at 0 %: equal
   // The parts add up to the ball: 4/3·πR³ less the facets' deficit, under 0,5 %.
   expect(Math.abs(file.total / ((4 / 3) * Math.PI * R ** 3) - 1)).toBeLessThan(TESSELLATION_SHARE);
   // Back to 0 after moving: typed, the plane is through the centre again.
-  await entry(page, OFFSET).fill('35');
-  await entry(page, OFFSET).fill('0');
+  await (await entry(page, OFFSET)).fill('35');
+  await (await entry(page, OFFSET)).fill('0');
   expect((await exported(page)).section).toEqual({ type: 'horizontal', offsetPercent: 0 });
   expect(errors).toEqual([]);
 });
@@ -89,7 +91,7 @@ test('B: ±R/2 cut circles of radius √3/2·R and caps of 5/32; 45 % of R cuts 
     ['-50', -0.5],
     ['45', 0.45],
   ] as const) {
-    await entry(page, OFFSET).fill(offset);
+    await (await entry(page, OFFSET)).fill(offset);
     const file = await exported(page);
     expect(file.section).toEqual({ type: 'horizontal', offsetPercent: Number(offset) });
     // The cap's height is R − |s|, its rim the cut circle: its width across is the circle's diameter, 2·√(R² − s²).
@@ -107,9 +109,11 @@ test('B: ±R/2 cut circles of radius √3/2·R and caps of 5/32; 45 % of R cuts 
 test('two parallel planes at −R/2 and +R/2: 5/32, 11/16 and 5/32, the second its own offset; each can go', async ({ page }) => {
   test.setTimeout(90_000);
   await openBall(page);
-  await entry(page, OFFSET).fill('-50');
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
-  await entry(page, 'Другий переріз: зміщення від центра').fill('50');
+  // The view's switches, the plate's among them, are offered once the editing on the model is done.
+  await page.getByRole('group', { name: 'Переріз', exact: true }).getByRole('button', { name: 'Готово' }).click();
+  await (await entry(page, OFFSET)).fill('-50');
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
+  await (await entry(page, 'Другий переріз: зміщення від центра')).fill('50');
   const file = await exported(page);
   expect(file.names.slice(0, 3)).toEqual(['ball-lower-part', 'ball-middle-part', 'ball-upper-part']);
   expect(file.section).toEqual({ type: 'horizontal', offsetPercent: -50, secondOffsetPercent: 50 });
@@ -117,11 +121,11 @@ test('two parallel planes at −R/2 and +R/2: 5/32, 11/16 and 5/32, the second i
   expect(Math.abs(low - 5 / 32)).toBeLessThan(TESSELLATION_SHARE);
   expect(Math.abs(middle - 11 / 16)).toBeLessThan(TESSELLATION_SHARE);
   expect(Math.abs(high - 5 / 32)).toBeLessThan(TESSELLATION_SHARE);
-  await expect(page.getByRole('checkbox', { name: 'Січна пластина' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Прибрати другий переріз', exact: true }).click();
-  await expect(entry(page, OFFSET)).toHaveValue('-50');
+  await expect(await shown(page, page.getByRole('checkbox', { name: 'Січна пластина' }))).toBeDisabled();
+  await (await shown(page, page.getByRole('button', { name: 'Прибрати другий переріз', exact: true }))).click();
+  await expect(await entry(page, OFFSET)).toHaveValue('-50');
   expect((await exported(page)).names.slice(0, 2)).toEqual(['ball-lower-part', 'ball-upper-part']);
-  await page.getByRole('button', { name: 'Прибрати переріз', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Прибрати переріз', exact: true }))).click();
   await expect(page.getByRole('button', { name: 'Додати переріз', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Завантажити 3MF', exact: true })).toBeEnabled({ timeout: 30_000 });
 });
@@ -129,20 +133,22 @@ test('two parallel planes at −R/2 and +R/2: 5/32, 11/16 and 5/32, the second i
 test('the section plate only when chosen, magnet pockets, and a new largest dimension keeps the offset', async ({ page }) => {
   test.setTimeout(90_000);
   await openBall(page);
-  await entry(page, OFFSET).fill('20');
+  // The view's switches, the plate's among them, are offered once the editing on the model is done.
+  await page.getByRole('group', { name: 'Переріз', exact: true }).getByRole('button', { name: 'Готово' }).click();
+  await (await entry(page, OFFSET)).fill('20');
   const plain = await exported(page);
   expect(plain.names).toEqual(['ball-lower-part', 'ball-upper-part']);
-  await page.getByRole('checkbox', { name: 'Січна пластина' }).check();
+  await (await shown(page, page.getByRole('checkbox', { name: 'Січна пластина' }))).check();
   const plated = await exported(page);
   expect(plated.names).toEqual(['ball-lower-part', 'ball-upper-part', 'ball-section-plate']);
   expect(plated.section).toMatchObject({ offsetPercent: 20, plate: { marginMm: 10 } });
-  await expect(page.getByRole('button', { name: 'Додати паралельний переріз', exact: true })).toBeDisabled();
-  await page.getByRole('checkbox', { name: 'Січна пластина' }).uncheck();
-  await page.getByLabel('Тип кріплення', { exact: true }).selectOption({ label: 'Магнітні гнізда' });
+  await expect(await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).toBeDisabled();
+  await (await shown(page, page.getByRole('checkbox', { name: 'Січна пластина' }))).uncheck();
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Магнітні гнізда' });
   expect((await exported(page)).names.filter((name) => name.includes('part'))).toHaveLength(2);
-  await page.getByLabel('Тип кріплення', { exact: true }).selectOption({ label: 'Без кріплення' });
-  await entry(page, 'Найбільший габарит').fill('120');
-  await expect(entry(page, OFFSET)).toHaveValue('20');
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Без кріплення' });
+  await (await entry(page, 'Найбільший габарит')).fill('120');
+  await expect(await entry(page, OFFSET)).toHaveValue('20');
   const larger = await exported(page);
   expect(larger.section).toEqual({ type: 'horizontal', offsetPercent: 20 });
   expect(larger.total / plain.total).toBeCloseTo(1.5 ** 3, 2);
@@ -156,10 +162,10 @@ for (const [name, width] of [
   test(`the ball's section fits without horizontal scrolling (${name}), in both themes`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await openBall(page);
-    await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
     expect(await hasNoHorizontalOverflow(page)).toBe(true);
     await page.getByRole('button', { name: /^(Темна|Світла) тема$/ }).click();
-    await expect(entry(page, 'Другий переріз: зміщення від центра')).toBeVisible();
+    await expect(await entry(page, 'Другий переріз: зміщення від центра')).toBeVisible();
     expect(await hasNoHorizontalOverflow(page)).toBe(true);
   });
 }

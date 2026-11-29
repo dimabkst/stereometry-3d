@@ -37,6 +37,7 @@ describe('a second parallel plane of the ball', () => {
     expect(request({ ballSectionOffsetPercent: '30' }).spec?.section).toEqual({ type: 'horizontal', offsetPercent: 30 });
     expect(labels(groupOf('Переріз'))).toEqual([
       'Зміщення від центра',
+      'Обирати на моделі',
       'Прибрати переріз',
       'Додати паралельний переріз',
       'Розсунути частини',
@@ -65,6 +66,7 @@ describe('a second parallel plane of the ball', () => {
       'Перший переріз: зміщення від центра',
       'Другий переріз: зміщення від центра',
       'Прибрати другий переріз',
+      'Обирати на моделі',
       'Прибрати переріз',
       'Розсунути частини',
       'Січна пластина',

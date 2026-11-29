@@ -12,13 +12,15 @@ import {
   openAllSections,
   openSection,
   previewViewport,
+  problemAction,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 const STORAGE_KEY = 'diploma-3d.print-size-mm';
 const sizeField = (page: Page) => page.getByLabel('Найбільший габарит', { exact: true });
 const resetButton = (page: Page) => page.getByRole('button', { name: 'Скинути параметри фігури', exact: true });
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 const storedSize = (page: Page) => page.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
 
 /** The default triangular prism, a = 40 mm and h = 2a, scaled so that its height is the requested size. */
@@ -73,7 +75,7 @@ test('print size: incomplete or invalid input blocks the model and is never reme
   ] as const) {
     await sizeField(page).fill(text);
     await expect(sizeField(page)).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.getByText(message)).toBeVisible();
+    await expect(page.getByText(message).first()).toBeVisible();
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
     await expect(dimensionsLine(page)).toHaveText('Габарити: — мм');
     await expect(downloadButton(page)).toBeDisabled();
@@ -81,7 +83,7 @@ test('print size: incomplete or invalid input blocks the model and is never reme
   }
 
   // The preview names the field and leads back to it.
-  await previewViewport(page).getByRole('button', { name: 'Найбільший габарит', exact: true }).click();
+  await problemAction(page, 'Найбільший габарит').click();
   await expect(sizeField(page)).toBeFocused();
 
   // Reloading with the invalid draft returns to the last valid size; an invalid stored value falls back to 80 mm.
@@ -98,10 +100,10 @@ test('print size: an oblique prism keeps its proportions and its longest dimensi
   await shapeSelect(page).selectOption({ label: 'Призма' });
   await openAllSections(page);
   await page.getByLabel('Багатокутник', { exact: true }).selectOption({ label: 'Квадрат' });
-  await entry(page, 'Висота AA₁').fill('1');
+  await (await entry(page, 'Висота AA₁')).fill('1');
   await openSection(page, 'Нахил');
-  await entry(page, 'Зміщення X').fill('1');
-  await entry(page, 'Зміщення Y').fill('0,5');
+  await (await entry(page, 'Зміщення X')).fill('1');
+  await (await entry(page, 'Зміщення Y')).fill('0,5');
   // The box is 2a × 1,5a × a: 80 × 60 × 40 mm at 80 mm.
   await expectPreviewOf(page, 'Призма · 80 × 60 × 40 мм');
   const at80 = await downloadThreeMf(page);
@@ -159,22 +161,22 @@ test('reset: a changed prism at 120 mm returns to a default prism at 120 mm, kee
   // Another shape's own value, which the prism's reset must keep.
   await shapeSelect(page).selectOption({ label: 'Прямокутний паралелепіпед' });
   await openAllSections(page);
-  await entry(page, 'Ширина AD').fill('3');
+  await (await entry(page, 'Ширина AD')).fill('3');
   await shapeSelect(page).selectOption({ label: 'Призма' });
   await openAllSections(page);
 
   // Edit the triangle variant, then the trapezoid, the height and the inclination.
-  await entry(page, 'Тип основи').selectOption({ label: 'Трикутник' });
+  await (await entry(page, 'Тип основи')).selectOption({ label: 'Трикутник' });
   await expect(resetButton(page)).toBeEnabled();
-  await entry(page, 'Сторона AC').fill('2');
-  await entry(page, 'Кут BAC').fill('97,5');
-  await entry(page, 'Тип основи').selectOption({ label: 'Трапеція' });
-  await entry(page, 'Сторона CD').fill('1,5');
-  await entry(page, 'Відстань між AB і CD').fill('0,8');
-  await entry(page, 'Висота AA₁').fill('1,25');
+  await (await entry(page, 'Сторона AC')).fill('2');
+  await (await entry(page, 'Кут BAC')).fill('97,5');
+  await (await entry(page, 'Тип основи')).selectOption({ label: 'Трапеція' });
+  await (await entry(page, 'Сторона CD')).fill('1,5');
+  await (await entry(page, 'Відстань між AB і CD')).fill('0,8');
+  await (await entry(page, 'Висота AA₁')).fill('1,25');
   await openSection(page, 'Нахил');
-  await entry(page, 'Зміщення X').fill('0,5');
-  await entry(page, 'Зміщення Y').fill('-1');
+  await (await entry(page, 'Зміщення X')).fill('0,5');
+  await (await entry(page, 'Зміщення Y')).fill('-1');
   await expect(downloadButton(page)).toBeEnabled({ timeout: 30_000 });
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
 
@@ -192,11 +194,11 @@ test('reset: a changed prism at 120 mm returns to a default prism at 120 mm, kee
 
   await resetButton(page).click();
   await expect(shapeSelect(page).locator('option:checked')).toHaveText('Призма');
-  await expect(entry(page, 'Тип основи').locator('option:checked')).toHaveText('Правильний багатокутник');
+  await expect((await entry(page, 'Тип основи')).locator('option:checked')).toHaveText('Правильний багатокутник');
   await expect(page.getByLabel('Багатокутник', { exact: true }).locator('option:checked')).toHaveText('Рівносторонній трикутник');
-  await expect(entry(page, 'Висота AA₁')).toHaveValue('2');
-  await expect(entry(page, 'Зміщення X')).toHaveValue('0');
-  await expect(entry(page, 'Зміщення Y')).toHaveValue('0');
+  await expect(await entry(page, 'Висота AA₁')).toHaveValue('2');
+  await expect(await entry(page, 'Зміщення X')).toHaveValue('0');
+  await expect(await entry(page, 'Зміщення Y')).toHaveValue('0');
   // The shared size is not part of the figure.
   await expect(sizeField(page)).toHaveValue('120');
   expect(await storedSize(page)).toBe('120');
@@ -208,17 +210,17 @@ test('reset: a changed prism at 120 mm returns to a default prism at 120 mm, kee
   await expect.poll(async () => (await orbit()).theta).toBeCloseTo(turned.theta, 3);
 
   // The inactive base variants were reset too: their old edits do not reappear.
-  await entry(page, 'Тип основи').selectOption({ label: 'Трикутник' });
-  await expect(entry(page, 'Сторона AC')).toHaveValue('1');
-  await expect(entry(page, 'Кут BAC')).toHaveValue('60');
-  await entry(page, 'Тип основи').selectOption({ label: 'Трапеція' });
-  await expect(entry(page, 'Сторона CD')).toHaveValue('0,5');
-  await expect(entry(page, 'Відстань між AB і CD')).toHaveValue('0,5');
+  await (await entry(page, 'Тип основи')).selectOption({ label: 'Трикутник' });
+  await expect(await entry(page, 'Сторона AC')).toHaveValue('1');
+  await expect(await entry(page, 'Кут BAC')).toHaveValue('60');
+  await (await entry(page, 'Тип основи')).selectOption({ label: 'Трапеція' });
+  await expect(await entry(page, 'Сторона CD')).toHaveValue('0,5');
+  await expect(await entry(page, 'Відстань між AB і CD')).toHaveValue('0,5');
 
   // The cuboid kept its own value, and the size stays across shapes and a new visit.
   await shapeSelect(page).selectOption({ label: 'Прямокутний паралелепіпед' });
   await openAllSections(page);
-  await expect(entry(page, 'Ширина AD')).toHaveValue('3');
+  await expect(await entry(page, 'Ширина AD')).toHaveValue('3');
   await expect(sizeField(page)).toHaveValue('120');
   await page.reload();
   await expect(sizeField(page)).toHaveValue('120');
@@ -234,15 +236,15 @@ test('reset: one click recovers from an invalid draft in a prism field and leave
   await openAllSections(page);
   await expectPreviewOf(page, `Призма · ${formatSize(defaultPrism(120))}`);
 
-  await entry(page, 'Висота AA₁').fill('');
-  await expect(page.getByText('Введіть значення.')).toBeVisible();
+  await (await entry(page, 'Висота AA₁')).fill('');
+  await expect(page.getByText('Введіть значення.').first()).toBeVisible();
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
   await expect(downloadButton(page)).toBeDisabled();
 
   await expect(resetButton(page)).toBeEnabled();
   await resetButton(page).click();
-  await expect(entry(page, 'Висота AA₁')).toHaveValue('2');
-  await expect(entry(page, 'Висота AA₁')).not.toHaveAttribute('aria-invalid');
+  await expect(await entry(page, 'Висота AA₁')).toHaveValue('2');
+  await expect(await entry(page, 'Висота AA₁')).not.toHaveAttribute('aria-invalid');
   await expect(page.getByText('Введіть значення.')).toHaveCount(0);
   await expect(sizeField(page)).toHaveValue('120');
   await expectPreviewOf(page, `Призма · ${formatSize(defaultPrism(120))}`);
@@ -303,16 +305,16 @@ test('print size in the header: 90 mm survives a prism reset in the field and in
   await shapeSelect(page).selectOption({ label: 'Призма' });
   await openAllSections(page);
   await expectPreviewOf(page, `Призма · ${formatSize(defaultPrism(90))}`);
-  await entry(page, 'Тип основи').selectOption({ label: 'Трапеція' });
-  await entry(page, 'Висота AA₁').fill('1');
+  await (await entry(page, 'Тип основи')).selectOption({ label: 'Трапеція' });
+  await (await entry(page, 'Висота AA₁')).fill('1');
   await openSection(page, 'Нахил');
-  await entry(page, 'Зміщення X').fill('0,75');
+  await (await entry(page, 'Зміщення X')).fill('0,75');
   await expect(downloadButton(page)).toBeEnabled({ timeout: 30_000 });
 
   await resetButton(page).click();
-  await expect(entry(page, 'Тип основи').locator('option:checked')).toHaveText('Правильний багатокутник');
-  await expect(entry(page, 'Висота AA₁')).toHaveValue('2');
-  await expect(entry(page, 'Зміщення X')).toHaveValue('0');
+  await expect((await entry(page, 'Тип основи')).locator('option:checked')).toHaveText('Правильний багатокутник');
+  await expect(await entry(page, 'Висота AA₁')).toHaveValue('2');
+  await expect(await entry(page, 'Зміщення X')).toHaveValue('0');
   await expect(sizeField(page)).toHaveValue('90');
   await expectPreviewOf(page, `Призма · ${formatSize(defaultPrism(90))}`);
   const { measurements } = await downloadThreeMf(page);

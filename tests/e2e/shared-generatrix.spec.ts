@@ -7,11 +7,13 @@ import {
   builderCondition,
   collectErrors,
   dimensionsLine,
+  figureField,
   openAllSections,
   openSection,
-  parameterSection,
   previewViewport,
+  sectionStatus,
   shapeSelect,
+  shown,
   startBuilder,
 } from './helpers.ts';
 
@@ -23,7 +25,7 @@ import {
 const ID = 'cylinder-builder';
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
 const anyDownload = (page: Page) => page.getByRole('button', { name: /^Завантажити (частини · )?3MF$/ });
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 const checkbox = (page: Page, label: RegExp) => page.getByRole('checkbox', { name: label });
 const labels = (page: Page) => page.locator('model-viewer .point-label');
 const action = (page: Page, label: string) => page.getByRole('button', { name: label, exact: true });
@@ -44,7 +46,7 @@ async function chooseLinked(page: Page, leaning = false): Promise<void> {
   await openAllSections(page);
   if (leaning) {
     await openSection(page, 'Нахил');
-    await entry(page, 'Зміщення верхньої основи').fill('0,8');
+    await (await entry(page, 'Зміщення верхньої основи')).fill('0,8');
   }
   await startBuilder(page);
   await openAllSections(page);
@@ -97,7 +99,7 @@ test('cylinder: two sections through AA₁, B and C, then the closing one throug
   await throughC(page);
   await expect(readout(page)).toContainText('60°');
   await expectReady(page);
-  await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('два перерізи');
+  await expect(sectionStatus(page)).toContainText('два перерізи');
   // The lower base: A, B and C, AB and AC, no BC without the closing plane; no parallel second cut beside them.
   await expect(diagram(page).locator('text')).toHaveText(['A', 'B', 'C']);
   await expect(diagram(page).locator('line')).toHaveCount(2);
@@ -113,7 +115,7 @@ test('cylinder: two sections through AA₁, B and C, then the closing one throug
   });
 
   await checkbox(page, /^Замикальний переріз через BB₁ і CC₁$/).check();
-  await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('три перерізи');
+  await expect(sectionStatus(page)).toContainText('три перерізи');
   await expect(diagram(page).locator('line')).toHaveCount(3);
   await expectReady(page);
   const three = await download(page, 'cylinder-three-shared-generatrix-sections.3mf');
@@ -125,7 +127,7 @@ test('cylinder: two sections through AA₁, B and C, then the closing one throug
 
   // One connector setting joins every outer part to the middle one at its own plane.
   await openSection(page, 'Кріплення');
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Ластівчин хвіст' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Ластівчин хвіст' });
   await expectReady(page);
   const joined = await download(page, 'cylinder-three-shared-generatrix-sections.3mf');
   expect(joined.names).toEqual(['cylinder-middle-part', 'cylinder-part-1', 'cylinder-part-2', 'cylinder-part-3']);
@@ -139,7 +141,7 @@ test('cylinder: an exact angle to the first section, two positions, the tangent 
   const errors = collectErrors(page);
   await chooseLinked(page);
   await builderCondition(page, 'q:0', 'Під кутом до першого перерізу');
-  await entry(page, 'Кут між площинами, °').fill('60');
+  await (await entry(page, 'Кут між площинами, °')).fill('60');
   // At 60° from the plane through B one position holds C, the other is tangent along AA₁ (the inscribed angle of the arc AB).
   const positions = page.getByRole('radio', { name: /^Положення [12]:/ });
   await expect(positions).toHaveCount(2);
@@ -164,7 +166,7 @@ test('cylinder: an exact angle to the first section, two positions, the tangent 
   const moved = await sectionOf(page);
   expect(moved).toMatchObject({ type: 'shared-generatrix', firstPlaneDeg: -15, dihedralDeg: 60 });
   // The angle changed to 40°: the second plane follows, on the same side.
-  await entry(page, 'Кут між площинами, °').fill('40');
+  await (await entry(page, 'Кут між площинами, °')).fill('40');
   await expect(readout(page)).toContainText('40°');
   await expectReady(page);
   expect(await sectionOf(page)).toMatchObject({ firstPlaneDeg: -15, dihedralDeg: 40, otherSide: moved.otherSide });

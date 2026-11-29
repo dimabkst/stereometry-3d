@@ -443,7 +443,8 @@ const HANDLE_TITLES: Readonly<Record<string, string>> = {
   {#if arrow !== undefined}
     <line class="guide" x1={arrow.a.x} y1={arrow.a.y} x2={arrow.b.x} y2={arrow.b.y} data-guide="phi-zero" />
   {/if}
-  <!-- The builder's plane, translucent and larger than the cube, under the section it makes; dashed while it is the last valid one. -->
+  <!-- The builder's plane, larger than the cube, outlined under the section it makes; in the error colour while it is the last
+       valid one. -->
   {#if builder !== undefined}
     <polygon
       class={['plane', builder.stale && 'stale']}
@@ -725,9 +726,12 @@ const HANDLE_TITLES: Readonly<Record<string, string>> = {
     stroke-width: 3px;
   }
 
-  /* The builder's plane: a faint fill beyond the cube, the section's own stronger fill over it. */
+  /*
+   * The builder's plane beyond the solid: its dashed outline only, no fill over the solid, so that nothing it covers is hidden
+   * while elements are chosen on the model; the section's own fill shows where it cuts.
+   */
   .plane {
-    fill: color-mix(in srgb, var(--section-color) 10%, transparent);
+    fill: none;
     stroke: var(--section-line);
     stroke-width: 1px;
     stroke-dasharray: 8 6;
@@ -735,17 +739,14 @@ const HANDLE_TITLES: Readonly<Record<string, string>> = {
   }
 
   .plane.second {
-    fill: color-mix(in srgb, var(--second-color) 10%, transparent);
     stroke: var(--second-line);
   }
 
   .plane.third {
-    fill: color-mix(in srgb, var(--third-color) 10%, transparent);
     stroke: var(--third-line);
   }
 
   .plane.stale {
-    fill: none;
     stroke: var(--color-error);
   }
 

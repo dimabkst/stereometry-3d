@@ -10,11 +10,13 @@ import {
   clearBuilderConditions,
   collectErrors,
   edgeOnScreen,
+  figureField,
   modelViewer,
   openAllSections,
   openSection,
   previewViewport,
   shapeSelect,
+  shown,
   startBuilder,
   vertexOnScreen,
 } from './helpers.ts';
@@ -55,7 +57,7 @@ async function start(page: Page, label: string, polygon?: string, lean?: string)
 }
 
 async function pickDiagonal(page: Page, first: string, second: string): Promise<void> {
-  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
   await page.mouse.click(...(Object.values(await vertexOnScreen(page, first)) as [number, number]));
   await page.mouse.click(...(Object.values(await vertexOnScreen(page, second)) as [number, number]));
 }
@@ -155,16 +157,16 @@ test('an oblique hexagonal prism: an edge, a lateral face’s diagonal across a 
   await expectNormalAlong(page, ['A', 'B'], 50);
   // A, then the model turned by a drag, which picks nothing, then B₁: the first vertex kept, a lateral face's diagonal.
   await clearBuilderConditions(page);
-  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
   await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'A')) as [number, number]));
-  await expect(page.getByText(/перша —\s+A\./)).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
   const box = await previewViewport(page).boundingBox();
   if (box === null) throw new Error('No preview.');
   await page.mouse.move(box.x + box.width * 0.85, box.y + box.height * 0.85);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.85 - 90, box.y + box.height * 0.85 - 20, { steps: 8 });
   await page.mouse.up();
-  await expect(page.getByText(/перша —\s+A\./)).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
   await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'B1')) as [number, number]));
   await expect(list(page)).toHaveValue('s:A-B1');
   await expect(list(page).locator('option:checked')).toHaveText('Діагональ грані AB₁');
@@ -179,9 +181,9 @@ test('an oblique hexagonal prism: an edge, a lateral face’s diagonal across a 
   await clearBuilderConditions(page);
   await builderCondition(page, 's:A-D1', 'Перпендикулярна до нього');
   expect(Math.abs(dot((await expectNormalAlong(page, ['A', 'D1'])).plane.normal, picked.plane.normal))).toBeCloseTo(1, 9);
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
   await openSection(page, 'Кріплення');
-  await page.getByLabel('Тип кріплення', { exact: true }).selectOption({ label: 'Магнітні гнізда' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Магнітні гнізда' });
   const two = await expectNormalAlong(page, ['A', 'D1']);
   expect(two.section.secondPositionPercent).toEqual(expect.any(Number));
   expect(two.settings.connector.dimensions.pairs.length).toBeGreaterThan(0);
@@ -215,7 +217,7 @@ test.describe('on a phone', () => {
   test('two vertices tapped give the segment, a body diagonal among them', async ({ page }) => {
     const errors = collectErrors(page);
     await start(page, 'Куб');
-    await page.getByRole('button', { name: 'Діагональ', exact: true }).tap();
+    await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).tap();
     const [b, d1] = [await vertexOnScreen(page, 'B'), await vertexOnScreen(page, 'D1')];
     await page.touchscreen.tap(b.x, b.y);
     await page.touchscreen.tap(d1.x, d1.y);
@@ -229,7 +231,7 @@ test.describe('on a phone', () => {
     const cc1 = await edgeOnScreen(page, 'C-C1', 0.5);
     await page.touchscreen.tap(cc1.x, cc1.y);
     await expect(list(page)).toHaveValue('s:C-C1');
-    await page.getByRole('button', { name: 'Діагональ', exact: true }).tap();
+    await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).tap();
     const [a, e1] = [await vertexOnScreen(page, 'A'), await vertexOnScreen(page, 'E1')];
     await page.touchscreen.tap(a.x, a.y);
     await page.touchscreen.tap(e1.x, e1.y);

@@ -5,15 +5,17 @@ import {
   collectErrors,
   cylinderCut,
   downloadButton,
+  figureField,
   openAllSections,
   openSection,
   previewViewport,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 const SETTINGS = '3D/Other/model-settings.json';
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 
 async function settingsOf(page: Page, button: ReturnType<Page['getByRole']>) {
   const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
@@ -41,10 +43,10 @@ test('the parts and the dowels record the latest generated model, never an earli
   await openSection(page, 'Переріз');
   await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Знімні штифти' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Знімні штифти' });
   // Two sizes in quick succession: the first generation, if it finishes at all, is outdated.
-  await entry(page, 'Найбільший габарит').fill('100');
-  await entry(page, 'Найбільший габарит').fill('120');
+  await (await entry(page, 'Найбільший габарит')).fill('100');
+  await (await entry(page, 'Найбільший габарит')).fill('120');
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
   await expect(partsButton(page)).toBeEnabled({ timeout: 30_000 });
   const parts = await settingsOf(page, partsButton(page));

@@ -16,12 +16,15 @@ import { readThreeMf, readThreeMfPart } from '../../packages/engine/src/export/t
 import { findMeshDefects, meshVolume } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  figureField,
   hasNoHorizontalOverflow,
   modelViewer,
   openAllSections,
   openSection,
+  openSectionScreen,
   previewViewport,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 type Vec3 = readonly [number, number, number];
@@ -46,7 +49,7 @@ const polygonArea = (corners: readonly Vec3[]) =>
     .slice(1, -1)
     .reduce((sum, corner, index) => sum + triangleArea(corners[0] as Vec3, corner, corners[index + 2] as Vec3), 0);
 
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 
 /** The regular tetrahedron, or a scalene triangular pyramid AC = 1,5·AB, ∠BAC = 70° with its apex moved off the centroid. */
 async function solid(page: Page, kind: 'tetrahedron' | 'scalene' | 'obtuse', apex: readonly [string, string] = ['0,25', '0,1']) {
@@ -56,19 +59,19 @@ async function solid(page: Page, kind: 'tetrahedron' | 'scalene' | 'obtuse', ape
   } else {
     await shapeSelect(page).selectOption({ label: 'Піраміда' });
     await openAllSections(page);
-    await entry(page, 'Тип основи').selectOption({ label: 'Трикутник' });
-    await entry(page, 'Сторона AC').fill(kind === 'obtuse' ? '1' : '1,5');
-    await entry(page, 'Кут BAC').fill(kind === 'obtuse' ? '120' : '70');
-    await entry(page, 'Зміщення X').fill(apex[0]);
-    await entry(page, 'Зміщення Y').fill(apex[1]);
+    await (await entry(page, 'Тип основи')).selectOption({ label: 'Трикутник' });
+    await (await entry(page, 'Сторона AC')).fill(kind === 'obtuse' ? '1' : '1,5');
+    await (await entry(page, 'Кут BAC')).fill(kind === 'obtuse' ? '120' : '70');
+    await (await entry(page, 'Зміщення X')).fill(apex[0]);
+    await (await entry(page, 'Зміщення Y')).fill(apex[1]);
   }
   await openAllSections(page);
   await page.getByRole('button', { name: 'Додати переріз' }).click();
 }
 
-const prefix = (page: Page) => page.locator('[id$="-builder-status"]').first();
+const prefix = (page: Page) => shown(page, page.locator('[id$="-builder-status"]').first());
 const status = prefix;
-const builderId = async (page: Page) => ((await prefix(page).getAttribute('id')) as string).replace('-status', '');
+const builderId = async (page: Page) => ((await (await prefix(page)).getAttribute('id')) as string).replace('-status', '');
 
 async function condition(page: Page, key: string | { label: string }, relation: string): Promise<void> {
   await page.locator(`#${await builderId(page)}-element-list`).selectOption(key);
@@ -87,7 +90,7 @@ async function helper(page: Page, tool: string, face: string, end: string): Prom
 /** A point of an edge by its value in the list (as the solid names the edge), turned to start at `from`, at a ratio or midway. */
 async function edgePoint(page: Page, edge: string, from: string, ratio?: readonly [string, string]): Promise<void> {
   const id = await builderId(page);
-  await page.getByRole('button', { name: 'Точка на ребрі', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Точка на ребрі', exact: true }))).click();
   await page.locator(`#${id}-point-edge`).selectOption(edge);
   if (!edge.startsWith(`${from}-`)) await page.getByRole('button', { name: 'Поміняти кінці' }).click();
   if (ratio === undefined) await page.getByRole('radio', { name: 'Середина' }).check();
@@ -170,6 +173,7 @@ async function lineMiddle(page: Page, selector: string): Promise<{ x: number; y:
 }
 
 const removeAll = async (page: Page) => {
+  await openSectionScreen(page);
   const removals = page.getByRole('button', { name: /^Видалити умову/ });
   while ((await removals.count()) > 0) await removals.first().click();
 };
@@ -187,7 +191,7 @@ test.describe('pyramid section builder', () => {
     for (const label of ['Точка на ребрі', 'Медіана', 'Висота грані', 'Бісектриса', 'Середня лінія', 'Висота піраміди']) {
       await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
     }
-    await expect(entry(page, 'Тип перерізу')).toHaveCount(0);
+    await expect(page.getByLabel('Тип перерізу', { exact: true })).toHaveCount(0);
     await helper(page, 'Медіана', 'ABC', 'A');
     await expect(page.locator('[data-helper]')).toContainText('Медіана AM трикутника ABC');
     await expect(page.locator('[data-helper]')).toContainText('M — середина BC');
@@ -199,19 +203,19 @@ test.describe('pyramid section builder', () => {
     await expect(page.locator('svg.overlay line[data-line^="helper:"]')).toHaveCount(1);
     await expect(page.locator('svg.overlay circle[data-point]')).toHaveCount(1);
     await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
-    await expect(status(page)).toContainText('обертання навколо прямої AM');
+    await expect(await status(page)).toContainText('обертання навколо прямої AM');
     await condition(page, 'v:S', 'Площина проходить через точку');
-    await expect(status(page)).toContainText('однозначно');
+    await expect(await status(page)).toContainText('однозначно');
     const first = await exported(page);
     const { v } = first;
     expectOn(first.plane, { S: v.S, A: v.A, M: mid(v.B, v.C) });
     expect(shares(first)).toEqual([expect.closeTo(0.5, 3), expect.closeTo(0.5, 3)]);
     // S removed: the plane turns about AM again; AM removed instead: it turns about S.
     await page.getByRole('button', { name: 'Видалити умову «Через вершину S»' }).click();
-    await expect(status(page)).toContainText('обертання навколо прямої AM');
+    await expect(await status(page)).toContainText('обертання навколо прямої AM');
     await condition(page, 'v:S', 'Площина проходить через точку');
     await page.getByRole('button', { name: 'Видалити умову «Містить медіану AM»' }).click();
-    await expect(status(page)).toContainText('обертання навколо точки S');
+    await expect(await status(page)).toContainText('обертання навколо точки S');
     // The other order, S chosen first by a tap on the model and AM's vertex A tapped too.
     await removeAll(page);
     await page.getByRole('button', { name: /^Видалити побудову/ }).click();
@@ -219,13 +223,13 @@ test.describe('pyramid section builder', () => {
     await page.mouse.click(at.x, at.y);
     await expect(page.locator('#pyramid-builder-element-list')).toHaveValue('v:S');
     await through(page);
-    await page.getByRole('button', { name: 'Медіана', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Медіана', exact: true }))).click();
     await page.locator('#pyramid-builder-helper-face').selectOption('ABC');
     const a = await vertexOnScreen(page, 'A');
     await page.mouse.click(a.x, a.y);
     await expect(page.locator('[data-helper]')).toContainText('Медіана AM трикутника ABC');
     await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
-    await expect(status(page)).toContainText('однозначно');
+    await expect(await status(page)).toContainText('однозначно');
     const second = await exported(page);
     const sign = Math.sign(dot(first.plane.normal as unknown as Vec3, second.plane.normal as unknown as Vec3));
     for (const [index, value] of first.plane.normal.entries()) {
@@ -254,7 +258,7 @@ test.describe('pyramid section builder', () => {
     ] as const) {
       await helper(page, tool, 'ABC', 'A');
       await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
-      await expect(status(page)).toContainText('однозначно');
+      await expect(await status(page)).toContainText('однозначно');
       const file = await exported(page);
       const { v } = file;
       const defining =
@@ -289,7 +293,7 @@ test.describe('pyramid section builder', () => {
     await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
     // Through S too, the plane holds SB and the line BN outside the base: it only touches the pyramid, and says so.
     await condition(page, 'v:S', 'Площина проходить через точку');
-    await expect(status(page)).toContainText('лише дотикається до піраміди');
+    await expect(await status(page)).toContainText('лише дотикається до піраміди');
     await expect(page.getByRole('button', { name: /^Завантажити частини|^Завантажити 3MF/ })).toBeDisabled();
     await page.getByRole('button', { name: 'Видалити умову «Через вершину S»' }).click();
     await edgePoint(page, 'S-A', 'S');
@@ -318,17 +322,17 @@ test.describe('pyramid section builder', () => {
     await page.getByRole('button', { name: 'Змінити', exact: true }).click();
     await page.locator('#pyramid-builder-ratio-first').fill('0');
     await page.getByRole('button', { name: 'Зберегти точку' }).click();
-    await expect(status(page)).toContainText('збігається з гранню ABC');
+    await expect(await status(page)).toContainText('збігається з гранню ABC');
     await expect(page.getByRole('button', { name: /^Завантажити частини|^Завантажити 3MF/ })).toBeDisabled();
     await page.getByRole('button', { name: 'Змінити', exact: true }).click();
     await page.locator('#pyramid-builder-ratio-first').fill('1');
     await page.locator('#pyramid-builder-ratio-second').fill('0');
     await page.getByRole('button', { name: 'Зберегти точку' }).click();
-    await expect(status(page)).toContainText('збігається з гранню SAB');
+    await expect(await status(page)).toContainText('збігається з гранню SAB');
     await page.getByRole('button', { name: 'Змінити', exact: true }).click();
     await page.locator('#pyramid-builder-ratio-second').fill('2');
     await page.getByRole('button', { name: 'Зберегти точку' }).click();
-    await expect(status(page)).toContainText('однозначно');
+    await expect(await status(page)).toContainText('однозначно');
     expectOn((await exported(page)).plane, { M: along(file.v.C, file.v.S, 1, 2) });
     expect(errors).toEqual([]);
   });
@@ -341,7 +345,7 @@ test.describe('pyramid section builder', () => {
     await through(page);
     await edgePoint(page, 'S-C', 'S', ['3', '1']);
     await through(page);
-    await expect(status(page)).toContainText('однозначно');
+    await expect(await status(page)).toContainText('однозначно');
     const four = await exported(page);
     const { v } = four;
     expectOn(four.plane, { A: v.A, P: along(v.S, v.B, 1, 2), Q: along(v.S, v.C, 3, 1) });
@@ -353,7 +357,7 @@ test.describe('pyramid section builder', () => {
     await through(page);
     await page.locator('#pyramid-builder-element-list').selectOption({ label: 'Точка N (SN : NC = 3 : 1)' });
     await through(page);
-    await expect(status(page)).toContainText('однозначно');
+    await expect(await status(page)).toContainText('однозначно');
     const five = await exported(page);
     expectOn(five.plane, { P: mid(v.S, v.A), M: along(v.S, v.B, 1, 2), N: along(v.S, v.C, 3, 1) });
     // Not parallel to the base: the unequal ratios tilt it.
@@ -369,24 +373,24 @@ test.describe('pyramid section builder', () => {
     await solid(page, 'scalene');
     await condition(page, 's:A-S', 'Паралельна до нього');
     await condition(page, 's:B-C', 'Паралельна до нього');
-    await page.getByRole('button', { name: 'Висота піраміди', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Висота піраміди', exact: true }))).click();
     await page.locator('#pyramid-builder-element-list').selectOption({ label: 'Точка H (основа висоти піраміди)' });
     await through(page);
     await expect(page.locator('#pyramid-builder-limit')).toContainText('Обмеження друку');
     await expect(page.getByRole('button', { name: /^Завантажити частини|^Завантажити 3MF/ })).toBeDisabled();
     // Above the base's centroid, a valid configuration: the same conditions, solved again on the new solid.
-    await entry(page, 'Зміщення X').fill('0');
-    await entry(page, 'Зміщення Y').fill('0');
+    await (await entry(page, 'Зміщення X')).fill('0');
+    await (await entry(page, 'Зміщення Y')).fill('0');
     await expect(page.locator('#pyramid-builder-limit')).toHaveCount(0);
     await removeAll(page);
     await condition(page, 's:A-S', 'Паралельна до нього');
     await condition(page, 's:B-C', 'Паралельна до нього');
-    await expect(status(page)).toContainText('лишається зсув');
-    await page.getByRole('button', { name: 'Висота піраміди', exact: true }).click();
+    await expect(await status(page)).toContainText('лишається зсув');
+    await (await shown(page, page.getByRole('button', { name: 'Висота піраміди', exact: true }))).click();
     await expect(page.locator('[data-helper]')).toContainText('Висота піраміди SH');
     await page.locator('#pyramid-builder-element-list').selectOption({ label: 'Точка H (основа висоти піраміди)' });
     await through(page);
-    await expect(status(page)).toContainText('однозначно');
+    await expect(await status(page)).toContainText('однозначно');
     const file = await exported(page);
     const { v, plane } = file;
     expect(dot(plane.normal as unknown as Vec3, minus(v.S, v.A))).toBeCloseTo(0, 9);
@@ -404,7 +408,7 @@ test.describe('pyramid section builder', () => {
     const normals: Vec3[] = [];
     for (const [face, vertex] of Object.entries(opposite)) {
       await condition(page, `f:${face}`, 'Паралельна грані');
-      await entry(page, 'Положення').fill('50');
+      await (await entry(page, 'Положення')).fill('50');
       const file = await exported(page);
       const { v, plane } = file;
       const corners = face.split('').map((name) => v[name as keyof typeof v]);
@@ -429,7 +433,7 @@ test.describe('pyramid section builder', () => {
     await solid(page, 'tetrahedron');
     await condition(page, 's:A-S', 'Паралельна до нього');
     await condition(page, 's:B-C', 'Паралельна до нього');
-    await entry(page, 'Положення').fill('50');
+    await (await entry(page, 'Положення')).fill('50');
     const file = await exported(page);
     const { contour } = boxSection(file.shape, { longestDimensionMm: file.size }, { box: file.section });
     expect(contour).toHaveLength(4);
@@ -448,8 +452,8 @@ test.describe('pyramid section builder', () => {
     await helper(page, 'Медіана', 'ABC', 'A');
     await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
     await condition(page, 'v:S', 'Площина проходить через точку');
-    await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
-    await expect(entry(page, 'Другий переріз: положення')).toBeVisible();
+    await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
+    await expect(await entry(page, 'Другий переріз: положення')).toBeVisible();
     const file = await exported(page);
     expect(file.volumes).toHaveLength(3);
     const { v, plane, second } = file;
@@ -458,7 +462,7 @@ test.describe('pyramid section builder', () => {
     expect(Math.abs(dot(second.normal as unknown as Vec3, v.S) - second.offset)).toBeGreaterThan(1);
     expect(Math.abs(dot(second.normal as unknown as Vec3, mid(v.B, v.C)) - second.offset)).toBeGreaterThan(1);
     // Orange and green planes drawn, both in the construction view, which picking keeps open.
-    await expect(page.getByRole('button', { name: 'Готово', exact: true })).toBeVisible();
+    await expect(await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).toBeVisible();
     await expect(page.locator('svg.overlay polygon[data-plane="first"]')).toHaveCount(1);
     await expect(page.locator('svg.overlay polygon[data-plane="second"]')).toHaveCount(1);
     expect(errors).toEqual([]);
@@ -472,9 +476,9 @@ test.describe('pyramid section builder', () => {
     await helper(page, 'Медіана', 'ABC', 'A');
     await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
     await condition(page, 'v:S', 'Площина проходить через точку');
-    await entry(page, 'Кут BAC').fill('55');
-    await entry(page, 'Зміщення X').fill('-0,6');
-    await expect(status(page)).toContainText('однозначно');
+    await (await entry(page, 'Кут BAC')).fill('55');
+    await (await entry(page, 'Зміщення X')).fill('-0,6');
+    await expect(await status(page)).toContainText('однозначно');
     const moved = await exported(page);
     expect(moved.shape).toMatchObject({ baseAngleDeg: 55, apexXRatio: -0.6 });
     expectOn(moved.plane, { S: moved.v.S, A: moved.v.A, M: mid(moved.v.B, moved.v.C) });
@@ -482,12 +486,12 @@ test.describe('pyramid section builder', () => {
     // Parallel to SA too: consistent only while SA lies in SAM, which it does; a plane holding SH and parallel to SA, through
     // M, holds S, A and M only while H lies on AM; moving the apex off that line makes them incompatible.
     await removeAll(page);
-    await page.getByRole('button', { name: 'Висота піраміди', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Висота піраміди', exact: true }))).click();
     await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
     await condition(page, 's:A-S', 'Паралельна до нього');
     await page.locator('#pyramid-builder-element-list').selectOption({ label: 'Точка M (середина BC)' });
     await through(page);
-    await expect(status(page)).toContainText('Умови несумісні');
+    await expect(await status(page)).toContainText('Умови несумісні');
     await expect(page.locator('[data-condition].conflicting')).toHaveCount(3);
     await expect(page.locator('[data-condition]')).toHaveText([
       /Містить висоту піраміди SH/,
@@ -504,7 +508,7 @@ test.describe('pyramid section builder', () => {
     await solid(page, 'tetrahedron');
     await condition(page, 's:A-B', 'Містить відрізок');
     await condition(page, 'f:ABC', 'Під кутом до грані');
-    await expect(status(page)).toContainText('2 різні площини');
+    await expect(await status(page)).toContainText('2 різні площини');
     await page.locator('[id^="tetrahedron-builder-angle-"]').fill('30');
     // The planes through AB at 30° to ABC: each one that cuts the tetrahedron is chosen and exported.
     const cutting = page.getByRole('radio', { name: /^Положення \d: [^—]*$/ });
@@ -528,7 +532,7 @@ test.describe('pyramid section builder', () => {
     await edgePoint(page, 'S-C', 'C');
     await through(page);
     await openSection(page, 'Кріплення');
-    await entry(page, 'Тип кріплення').selectOption({ label: 'Знімні штифти' });
+    await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Знімні штифти' });
     const joined = await exported(page);
     expect(joined.objects.map(({ name }) => name)).toEqual(expect.arrayContaining(['tetrahedron-dowel-1']));
     expectOn(joined.plane, { A: joined.v.A, B: joined.v.B, 'midpoint of CS': mid(joined.v.C, joined.v.S) });
@@ -540,14 +544,14 @@ test.describe('pyramid section builder', () => {
     await shapeSelect(page).selectOption({ label: 'Піраміда' });
     await openAllSections(page);
     for (const base of ['Квадрат', 'Правильний п’ятикутник', 'Правильний шестикутник', 'Правильний восьмикутник']) {
-      await entry(page, 'Багатокутник').selectOption({ label: base });
+      await (await entry(page, 'Багатокутник')).selectOption({ label: base });
       await expect(page.getByRole('button', { name: 'Додати переріз' })).toBeVisible();
-      await expect(entry(page, 'Тип перерізу')).toHaveCount(0);
+      await expect(page.getByLabel('Тип перерізу', { exact: true })).toHaveCount(0);
     }
     for (const base of ['Трикутник', 'Паралелограм', 'Трапеція']) {
-      await entry(page, 'Тип основи').selectOption({ label: base });
+      await (await entry(page, 'Тип основи')).selectOption({ label: base });
       await expect(page.getByRole('button', { name: 'Додати переріз' })).toBeVisible();
-      await expect(entry(page, 'Тип перерізу')).toHaveCount(0);
+      await expect(page.getByLabel('Тип перерізу', { exact: true })).toHaveCount(0);
     }
   });
 });
@@ -558,7 +562,7 @@ test.describe('pyramid section builder on a phone', () => {
   test('the helper catalog and its lists fit without horizontal scrolling', async ({ page }) => {
     const errors = collectErrors(page);
     await solid(page, 'tetrahedron');
-    await page.getByRole('button', { name: 'Бісектриса', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Бісектриса', exact: true }))).click();
     await page.locator('#tetrahedron-builder-helper-face').selectOption('SAB');
     await expect(page.locator('#tetrahedron-builder-helper-end')).toBeVisible();
     expect(await hasNoHorizontalOverflow(page)).toBe(true);

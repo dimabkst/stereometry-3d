@@ -181,6 +181,21 @@ export const onRim = (solid: ConstructionSolid, point: Vec): boolean => {
   return base !== undefined && Math.abs(length(minus(point, baseCentre(solid, base))) - roundRadius(solid)) < 1e-9;
 };
 
+/**
+ * A cylinder's generatrix through a point of either base's circle, from its lower end to its upper one: a point of the upper
+ * circle lies one axis vector OO₁ above its lower end, in an oblique cylinder too.
+ */
+export function generatrixThrough(
+  solid: ConstructionSolid,
+  point: Vec,
+): { readonly lower: Vec; readonly upper: Vec } | undefined {
+  const axis = solid.cylinder?.axis;
+  if (axis === undefined || !onRim(solid, point)) return undefined;
+  return baseOfPoint(solid, point) === 'upper'
+    ? { lower: minus(point, axis), upper: point }
+    : { lower: point, upper: add(point, axis) };
+}
+
 /** What a segment between two points of a round solid is: a base's diameter or chord, a generatrix, or another segment. */
 export function roundSegmentKind(
   solid: ConstructionSolid,
@@ -317,17 +332,21 @@ function roundHelperGeometry(solid: ConstructionSolid, helper: Helper, known: re
     };
   }
   if (helper.kind === 'generator') {
+    // Through a point of the lower circle, its other end A₁ = A + OO₁ above it; through one of the upper circle, A = A₁ − OO₁
+    // below it. The segment runs from the lower end either way.
     const point = own(helper.through);
-    const axis = solid.cylinder?.axis;
-    if (point?.at === undefined || axis === undefined) return undefined;
-    const end = add(point.at, axis);
+    const line = point?.at === undefined ? undefined : generatrixThrough(solid, point.at);
+    if (point === undefined || line === undefined) return undefined;
+    const upper = baseOfPoint(solid, point.at as Vec) === 'upper';
+    const end = upper ? line.lower : line.upper;
     const id = helperPointId(helper);
+    const made = { id, label: helper.end, at: end, role: { kind: 'generator-end' as const, start: pointRef(point.id) } };
     return {
       segment: true,
-      from: point.at,
-      to: end,
-      ends: [pointRef(point.id), pointRef(id)],
-      points: [{ id, label: helper.end, at: end, role: { kind: 'generator-end', start: pointRef(point.id) } }],
+      from: line.lower,
+      to: line.upper,
+      ends: upper ? [pointRef(id), pointRef(point.id)] : [pointRef(point.id), pointRef(id)],
+      points: [made],
       guide: undefined,
     };
   }
@@ -454,8 +473,9 @@ export function helperProblem(
       return Number.isFinite(draft.azimuth) && draft.azimuth >= 0 && draft.azimuth <= 360 ? undefined : { code: 'rim-angle' };
     }
     if (draft.kind === 'generator') {
+      // A cone's generatrix runs from its base's circle to the apex; a cylinder's through a point of either circle.
       const point = at(draft.through);
-      return point?.at !== undefined && onRim(solid, point.at) && baseOfPoint(solid, point.at) === 'lower'
+      return point?.at !== undefined && onRim(solid, point.at)
         ? undefined
         : { code: 'generator-point', cone: solid.cone !== undefined };
     }
@@ -531,8 +551,14 @@ export function sameHelper(state: Elements, draft: HelperDraft): Helper | undefi
           helper.base === draft.base &&
           Math.abs(((helper.azimuth - draft.azimuth + 540) % 360) - 180) < 1e-9
         );
-      case 'generator':
-        return helper.kind === 'generator' && helper.through === draft.through;
+      case 'generator': {
+        if (helper.kind !== 'generator') return false;
+        if (helper.through === draft.through) return true;
+        // A cylinder's generatrix is another's through its other end: the same lower end.
+        const [a, b] = [position(helper.through), position(draft.through)];
+        const [p, q] = [a, b].map((point) => (point === undefined ? undefined : generatrixThrough(state.solid, point)));
+        return p !== undefined && q !== undefined && length(minus(p.lower, q.lower)) < 1e-9;
+      }
       case 'diameter': {
         if (helper.kind !== 'diameter') return false;
         // A base's diameter is another's where it runs through the same point or the one opposite it.

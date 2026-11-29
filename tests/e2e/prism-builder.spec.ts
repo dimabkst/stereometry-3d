@@ -18,11 +18,13 @@ import {
   builderHelper,
   clearBuilderConditions,
   collectErrors,
+  figureField,
   hasNoHorizontalOverflow,
   openAllSections,
   openSection,
   previewViewport,
   shapeSelect,
+  shown,
   startBuilder,
 } from './helpers.ts';
 
@@ -35,8 +37,8 @@ const along = (p: Vec3, q: Vec3, m: number, n: number): Vec3 =>
   [0, 1, 2].map((i) => (p[i] as number) + (m / (m + n)) * ((q[i] as number) - (p[i] as number))) as unknown as Vec3;
 const mid = (p: Vec3, q: Vec3) => along(p, q, 1, 1);
 
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
-const status = (page: Page) => page.locator('[id$="-builder-status"]').first();
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
+const status = (page: Page) => shown(page, page.locator('[id$="-builder-status"]').first());
 const through = (page: Page) => page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
 const parts = (page: Page) => page.getByRole('button', { name: /^Завантажити частини|^Завантажити 3MF/ });
 
@@ -45,8 +47,8 @@ async function solid(page: Page, label: string, fields: Record<string, string> =
   await page.goto('/');
   await shapeSelect(page).selectOption({ label });
   await openAllSections(page);
-  for (const [field, option] of Object.entries(choices)) await entry(page, field).selectOption({ label: option });
-  for (const [field, value] of Object.entries(fields)) await entry(page, field).fill(value);
+  for (const [field, option] of Object.entries(choices)) await (await entry(page, field)).selectOption({ label: option });
+  for (const [field, value] of Object.entries(fields)) await (await entry(page, field)).fill(value);
   await startBuilder(page);
 }
 
@@ -119,7 +121,7 @@ test.describe('prism section builder', () => {
       let file = await exported(page);
       let { v } = file;
       expectOn(file.plane, { A: v.A as Vec3, B1: v.B1 as Vec3, 'midpoint of C₁D₁': mid(v.C1 as Vec3, v.D1 as Vec3) });
-      await page.locator('li[data-point]').getByRole('button', { name: 'Змінити' }).click();
+      await (await shown(page, page.locator('li[data-point]'))).getByRole('button', { name: 'Змінити' }).click();
       await page.getByRole('radio', { name: 'За відношенням' }).check();
       await page.locator('[id$="-builder-ratio-first"]').fill('1');
       await page.locator('[id$="-builder-ratio-second"]').fill('2');
@@ -130,9 +132,9 @@ test.describe('prism section builder', () => {
       expectOn(file.plane, { M: along(v.D as Vec3, v.D1 as Vec3, 1, 2), N: n(v) });
       // New proportions and, for the oblique one, a new lean: the same named elements, the same relations.
       if (label === 'Паралелепіпед') {
-        await entry(page, 'Кут BAD').fill('75');
-        await entry(page, 'Зміщення X').fill('-0,3');
-      } else await entry(page, 'Висота AA₁').fill('1,3');
+        await (await entry(page, 'Кут BAD')).fill('75');
+        await (await entry(page, 'Зміщення X')).fill('-0,3');
+      } else await (await entry(page, 'Висота AA₁')).fill('1,3');
       file = await exported(page);
       ({ v } = file);
       expect(file.shape).toMatchObject(
@@ -176,7 +178,7 @@ test.describe('prism section builder', () => {
     // Perpendicular to AA₁: the normal along the actual lateral edge.
     await clearBuilderConditions(page);
     await builderCondition(page, 's:A-A1', 'Перпендикулярна до нього');
-    await entry(page, 'Положення').fill('50');
+    await (await entry(page, 'Положення')).fill('50');
     const normal = await exported(page);
     expect(Math.abs(dot(aa1, normal.plane.normal)) / length(aa1)).toBeCloseTo(1, 9);
     expect(errors).toEqual([]);
@@ -212,13 +214,13 @@ test.describe('prism section builder', () => {
       await builderCondition(page, 's:A-B', 'Містить відрізок');
       await builderEdgePoint(page, 'C-C1', 'C', ['0', '1']);
       await through(page);
-      await expect(status(page)).toContainText('збігається з гранню ABC');
+      await expect(await status(page)).toContainText('збігається з гранню ABC');
       await expect(parts(page)).toBeDisabled();
-      await page.locator('li[data-point]').getByRole('button', { name: 'Змінити' }).click();
+      await (await shown(page, page.locator('li[data-point]'))).getByRole('button', { name: 'Змінити' }).click();
       await page.locator('[id$="-builder-ratio-first"]').fill('1');
       await page.locator('[id$="-builder-ratio-second"]').fill('0');
       await page.getByRole('button', { name: 'Зберегти точку' }).click();
-      await expect(status(page)).toContainText('однозначно');
+      await expect(await status(page)).toContainText('однозначно');
       file = await exported(page);
       expectOn(file.plane, { A: v.A as Vec3, B: v.B as Vec3, C1: v.C1 as Vec3 });
       // The pyramid ABCC₁ cut off is a third of the prism.
@@ -301,8 +303,8 @@ test.describe('prism section builder', () => {
       await condition.getByRole('textbox', { name: 'Кут сліду до ребра, °' }).fill('30');
       await expect(condition).toContainText('Слід у грані ABCD під кутом 30° до ребра AB');
       // The trace's direction leaves the position: the plane still moves; 50 % puts it through the centre.
-      await expect(status(page)).toContainText('лишається зсув');
-      await entry(page, 'Положення').fill('50');
+      await expect(await status(page)).toContainText('лишається зсув');
+      await (await entry(page, 'Положення')).fill('50');
       const file = await exported(page);
       const trace = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6), 0] as const;
       expect(dot(trace, file.plane.normal)).toBeCloseTo(0, 9);
@@ -315,7 +317,7 @@ test.describe('prism section builder', () => {
     await builderCondition(page, 's:A-C', 'Містить відрізок');
     await builderCondition(page, 'f:ABCD', 'Під кутом до грані');
     await page.locator('[data-condition]').last().getByRole('textbox', { name: 'Кут між площинами, °' }).fill('60');
-    await expect(status(page)).toContainText('2 різні площини');
+    await expect(await status(page)).toContainText('2 різні площини');
     for (const index of [1, 2]) {
       await page.getByRole('radio', { name: new RegExp(`^Положення ${index}:`) }).check();
       const file = await exported(page);
@@ -328,7 +330,7 @@ test.describe('prism section builder', () => {
     await builderCondition(page, 'f:ABCD', 'Під кутом до грані');
     await page.locator('[data-condition]').last().getByRole('textbox', { name: 'Кут між площинами, °' }).fill('20');
     await page.getByRole('radio', { name: /не розтинає призму/ }).check();
-    await expect(status(page)).toContainText('не розтинає');
+    await expect(await status(page)).toContainText('не розтинає');
     await expect(parts(page)).toBeDisabled();
     await expect(page.locator('[data-condition]').last().getByRole('textbox', { name: 'Кут між площинами, °' })).toBeEditable();
     await page.getByRole('radio', { name: /^Положення \d: [^—]*$/ }).check();
@@ -343,22 +345,22 @@ test.describe('prism section builder', () => {
     await solid(page, 'Призма', { 'Зміщення X': '0,2' }, { Багатокутник: 'Правильний шестикутник' });
     await builderCondition(page, 's:A-D', 'Містить відрізок');
     await builderCondition(page, 's:A-A1', 'Паралельна до нього');
-    await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
-    await entry(page, 'Другий переріз: положення').fill('80');
+    await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
+    await (await entry(page, 'Другий переріз: положення')).fill('80');
     let file = await exported(page);
     expect(file.volumes).toHaveLength(3);
     expectOn(file.plane, { A: file.v.A as Vec3, D: file.v.D as Vec3, A1: file.v.A1 as Vec3 });
     // The second plane takes the orientation only: not through A or D.
     expect(Math.abs(dot(file.v.A as Vec3, file.second?.normal ?? []) - (file.second?.offset ?? 0))).toBeGreaterThan(1);
     // Picking is on since «Додати переріз»: the construction view shows both planes.
-    await expect(page.getByRole('button', { name: 'Готово', exact: true })).toBeVisible();
+    await expect(await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).toBeVisible();
     await expect(page.locator('svg.overlay polygon[data-plane="first"]')).toHaveCount(1);
     await expect(page.locator('svg.overlay polygon[data-plane="second"]')).toHaveCount(1);
-    await page.getByRole('button', { name: 'Готово', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
     await openSection(page, 'Висота');
     await page.getByLabel(/^\s*Висота( AA₁)?\s*$/).fill('2,5');
-    await entry(page, 'Зміщення X').fill('-0,4');
-    await entry(page, 'Зміщення Y').fill('0,3');
+    await (await entry(page, 'Зміщення X')).fill('-0,4');
+    await (await entry(page, 'Зміщення Y')).fill('0,3');
     file = await exported(page);
     expect(file.shape).toMatchObject({ heightRatio: 2.5, offsetXRatio: -0.4, offsetYRatio: 0.3 });
     expect(file.volumes).toHaveLength(3);
@@ -366,9 +368,9 @@ test.describe('prism section builder', () => {
     expect(file.section.secondPositionPercent).toBe(80);
     // A base with fewer sides: AD survives in a pentagon, as a diagonal; a condition on a vertex it lacks is named.
     await builderCondition(page, 'v:F', 'Площина проходить через точку');
-    await expect(status(page)).toContainText('Умови несумісні');
-    await entry(page, 'Багатокутник').selectOption({ label: 'Правильний п’ятикутник' });
-    await expect(page.locator('[id$="-builder-status"]').first()).toContainText('Вершини F у цьому тілі немає');
+    await expect(await status(page)).toContainText('Умови несумісні');
+    await (await entry(page, 'Багатокутник')).selectOption({ label: 'Правильний п’ятикутник' });
+    await expect(await status(page)).toContainText('Вершини F у цьому тілі немає');
     await page.getByRole('button', { name: 'Видалити умову «Через вершину F»' }).click();
     file = await exported(page);
     expectOn(file.plane, { A: file.v.A as Vec3, D: file.v.D as Vec3, A1: file.v.A1 as Vec3 });
@@ -383,7 +385,7 @@ test.describe('prism section builder', () => {
     await builderCondition(page, 's:A-D', 'Містить відрізок');
     await builderCondition(page, 's:A-A1', 'Паралельна до нього');
     await openSection(page, 'Кріплення');
-    await entry(page, 'Тип кріплення').selectOption({ label: 'Магнітні гнізда' });
+    await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Магнітні гнізда' });
     const file = await exported(page);
     expect(file.settings.connector.dimensions.pairs.length).toBeGreaterThan(0);
     expectOn(file.plane, { A: file.v.A as Vec3, D: file.v.D as Vec3, A1: file.v.A1 as Vec3 });

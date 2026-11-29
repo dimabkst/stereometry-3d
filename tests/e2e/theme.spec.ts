@@ -4,9 +4,11 @@ import {
   type ModelViewerElement,
   modelViewer,
   openSection,
-  parameterSection,
   previewViewport,
+  resetButton,
+  sectionBar,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 const toggle = (page: Page) => page.getByRole('button', { name: /^(Темна|Світла) тема$/ });
@@ -61,7 +63,7 @@ test('the first visit is light whatever the system prefers, and a choice survive
   await shapeSelect(page).selectOption({ label: 'Призма' });
   await openSection(page, 'Висота');
   await page.getByLabel('Висота AA₁', { exact: true }).fill('1,5');
-  await page.getByRole('button', { name: 'Скинути параметри фігури' }).click();
+  await (await resetButton(page)).click();
   await expect(page.getByLabel('Висота AA₁', { exact: true })).toHaveValue('2');
   expect(await themeOf(page)).toBe('dark');
 
@@ -113,12 +115,12 @@ test('switching the theme recolours the outlines and keeps the model, the camera
   await page.getByRole('button', { name: 'Додати переріз', exact: true }).click();
   await page.locator('#cube-builder-element-list').selectOption('f:ABCD');
   await page.getByRole('button', { name: 'Паралельна грані', exact: true }).click();
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   await loaded(page);
   // Dark outlines on the light theme.
   expect(await outlineColor(page)).toEqual(['#23272e']);
-  await page.getByRole('button', { name: 'Обирати на моделі', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Обирати на моделі', exact: true }))).click();
   await expect(previewViewport(page).locator('svg.overlay')).toHaveCount(1);
   await loaded(page);
   await modelViewer(page).evaluate((element) => {
@@ -139,11 +141,11 @@ test('switching the theme recolours the outlines and keeps the model, the camera
   expect(after.phi).toBeCloseTo(before.orbit.phi, 6);
   await expect(previewViewport(page).locator('svg.overlay')).toHaveCount(1);
   await expect(previewViewport(page).locator('svg.overlay .section')).toHaveCount(2);
-  await expect(parameterSection(page, 'Переріз')).toHaveAttribute('open', '');
+  await expect(sectionBar(page)).toBeVisible();
   await expect(page.getByLabel('Зі списку', { exact: true })).toBeVisible();
 
   // Done with the construction: the outlines are back, light on the dark theme.
-  await page.getByRole('button', { name: 'Готово', exact: true }).first().click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).first().click();
   await expect(previewViewport(page).locator('svg.overlay')).toHaveCount(0);
   expect(await outlineColor(page)).toEqual(['#f3f5f9']);
   expect(errors).toEqual([]);

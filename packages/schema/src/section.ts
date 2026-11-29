@@ -595,6 +595,11 @@ export const inclinedSectionSchema = z.strictObject({
   positionPercent: sectionPositionSchema.default(DEFAULT_SECTION_POSITION_PERCENT),
   ...secondBoxPlane,
   connector: connectorSchema.optional(),
+  /**
+   * A section plate on each plane, centred on it, its outline the section polygon's; with two planes, one plate on each, of the
+   * same thickness and margin.
+   */
+  plate: sectionPlateSchema.optional(),
 });
 
 export type InclinedSection = z.infer<typeof inclinedSectionSchema>;

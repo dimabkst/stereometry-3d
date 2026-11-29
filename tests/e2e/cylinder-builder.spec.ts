@@ -15,6 +15,7 @@ import {
   openSection,
   previewViewport,
   shapeSelect,
+  shown,
   startBuilder,
 } from './helpers.ts';
 
@@ -22,8 +23,8 @@ const ID = 'cylinder-builder';
 // The polygonal cylinder's parts against the round one's shares: well within 1 %.
 const TESSELLATION_SHARE = 1e-2;
 
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
-const status = (page: Page) => page.locator(`#${ID}-status`);
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
+const status = (page: Page) => shown(page, page.locator(`#${ID}-status`));
 const anyDownload = (page: Page) => page.getByRole('button', { name: /^Завантажити (частини · )?3MF$/ });
 
 async function openCylinder(page: Page, offset?: string): Promise<void> {
@@ -32,14 +33,14 @@ async function openCylinder(page: Page, offset?: string): Promise<void> {
   await openAllSections(page);
   if (offset !== undefined) {
     await openSection(page, 'Нахил');
-    await entry(page, 'Зміщення верхньої основи').fill(offset);
+    await (await entry(page, 'Зміщення верхньої основи')).fill(offset);
   }
   await startBuilder(page);
   await openAllSections(page);
 }
 
 async function rimPoint(page: Page, angle: string): Promise<void> {
-  await page.getByRole('button', { name: 'Точка на колі основи', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Точка на колі основи', exact: true }))).click();
   await page.locator(`#${ID}-azimuth`).fill(angle);
   await page.getByRole('button', { name: 'Поставити точку', exact: true }).click();
 }
@@ -65,7 +66,7 @@ test('starts parallel to the bases halfway up, a pose; the helpers wait in one p
   const errors = collectErrors(page);
   await openCylinder(page);
   await expect(page.locator(`#${ID}-conditions ~ p, #${ID}-conditions + p`).first()).toContainText('Умов ще немає');
-  await expect(entry(page, 'Від нижньої основи')).toHaveValue('50');
+  await expect(await entry(page, 'Від нижньої основи')).toHaveValue('50');
   for (const tool of ['Точка на колі основи', 'Твірна', 'Діаметр основи', 'Хорда чи відрізок', 'Точка на відрізку']) {
     await expect(page.getByRole('button', { name: tool, exact: true })).toBeVisible();
   }
@@ -90,14 +91,14 @@ for (const [name, offset] of [
   test(`A, B: ${name}: parallel to the lower base at h/3, parts 1/3 and 2/3; axial, two equal halves`, async ({ page }) => {
     await openCylinder(page, offset);
     await builderCondition(page, 'r:lower-base', 'Паралельна площині');
-    await entry(page, 'Від нижньої основи').fill(String(Math.round((100 / 3) * 1e6) / 1e6).replace('.', ','));
+    await (await entry(page, 'Від нижньої основи')).fill(String(Math.round((100 / 3) * 1e6) / 1e6).replace('.', ','));
     const third = await exported(page);
     expect(third.section).toMatchObject({ type: 'parallel-to-bases' });
     expect(third.section.positionPercent).toBeCloseTo(100 / 3, 4);
     expect(Math.abs((third.shares[0] as number) - 1 / 3)).toBeLessThan(TESSELLATION_SHARE);
     await page.getByRole('button', { name: /^Видалити умову/ }).click();
     await builderCondition(page, 'a:axis', 'Містить вісь');
-    await expect(status(page)).toContainText('обертання навколо прямої OO₁');
+    await expect(await status(page)).toContainText('обертання навколо прямої OO₁');
     const axial = await exported(page);
     // A right cylinder's axial section is a rectangle, an oblique one's a parallelogram through its leaning axis: through the
     // axis, offset 0, whichever way it turned about it.
@@ -114,7 +115,7 @@ test('C: in an oblique cylinder, through the diameter AB: parallel to OO₁, per
   await openCylinder(page, '0,8');
   // A at 90°, B opposite it: AB along Y, across the lean along X.
   await rimPoint(page, '90');
-  await page.getByRole('button', { name: 'Діаметр основи', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Діаметр основи', exact: true }))).click();
   await page.locator(`#${ID}-diameter-through`).selectOption({ label: 'A' });
   await page.getByRole('button', { name: 'Побудувати діаметр', exact: true }).click();
   await builderCondition(page, { label: 'Діаметр основи BA' }, 'Містить відрізок');
@@ -152,13 +153,13 @@ test('D: through the chord AB of the lower base at 30° to it: two positions, th
   await openCylinder(page);
   await rimPoint(page, '60');
   await rimPoint(page, '120');
-  await page.getByRole('button', { name: 'Хорда чи відрізок', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Хорда чи відрізок', exact: true }))).click();
   await page.locator(`#${ID}-chord-from`).selectOption({ label: 'A' });
   await page.locator(`#${ID}-chord-to`).selectOption({ label: 'B' });
   await page.getByRole('button', { name: 'Побудувати відрізок', exact: true }).click();
   await builderCondition(page, { label: 'Відрізок AB — хорда основи' }, 'Містить відрізок');
   await builderCondition(page, 'r:lower-base', 'Під кутом до площини');
-  await entry(page, 'Кут між площинами, °').fill('30');
+  await (await entry(page, 'Кут між площинами, °')).fill('30');
   const positions = page.getByRole('radio', { name: /^Положення [12]:/ });
   await expect(positions).toHaveCount(2);
   // Both positions hold the chord in the lower base, a section bounded by that chord, not a whole ellipse. One rises over the
@@ -187,15 +188,15 @@ test('D: through the chord AB of the lower base at 30° to it: two positions, th
 test('E: a second parallel section: three parts, also inclined on an oblique cylinder; the identities kept', async ({ page }) => {
   test.setTimeout(90_000);
   await openCylinder(page, '0,8');
-  await entry(page, 'Кут до площини основи').fill('20');
-  await entry(page, 'Напрям нахилу').fill('60');
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+  await (await entry(page, 'Кут до площини основи')).fill('20');
+  await (await entry(page, 'Напрям нахилу')).fill('60');
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
   const file = await exported(page);
   expect(file.section).toMatchObject({ type: 'oblique', inclinationDeg: 20, directionDeg: 60 });
   expect(file.section.secondPositionPercent).toBeDefined();
   expect(file.shares).toHaveLength(3);
   expect(file.shares.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 9);
-  await page.getByRole('button', { name: 'Прибрати другий переріз', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Прибрати другий переріз', exact: true }))).click();
   expect((await exported(page)).shares).toHaveLength(2);
 });
 
@@ -203,27 +204,27 @@ test('G: coincident points, a base’s own plane and a tangent plane are named; 
   await openCylinder(page);
   await rimPoint(page, '30');
   await rimPoint(page, '30');
-  await expect(page.getByText('Таку побудову вже додано; її вибрано.')).toBeVisible();
+  await expect(page.getByText('Таку побудову вже додано; її вибрано.').first()).toBeVisible();
   await expect(page.locator('[data-helper]')).toHaveCount(1);
   // The lower base's own plane cuts nothing.
   await builderCondition(page, 'r:lower-base', 'Паралельна площині');
-  await entry(page, 'Від нижньої основи').fill('0');
-  await expect(status(page)).toContainText('збігається з площиною нижньої основи');
+  await (await entry(page, 'Від нижньої основи')).fill('0');
+  await expect(await status(page)).toContainText('збігається з площиною нижньої основи');
   await expect(anyDownload(page)).toBeDisabled();
   // At 5 % of h the lower part is too thin for the print scale: said beside the builder, the plane kept, recovered inward.
-  await entry(page, 'Від нижньої основи').fill('5');
+  await (await entry(page, 'Від нижньої основи')).fill('5');
   await expect(page.locator(`#${ID}-limit`)).toContainText('від 10 % до 90 %');
-  await expect(entry(page, 'Від нижньої основи')).toHaveValue('5');
+  await expect(await entry(page, 'Від нижньої основи')).toHaveValue('5');
   await expect(anyDownload(page)).toBeDisabled();
-  await entry(page, 'Від нижньої основи').fill('40');
+  await (await entry(page, 'Від нижньої основи')).fill('40');
   await expect(anyDownload(page)).toBeEnabled({ timeout: 30_000 });
   // Parallel to the axis at r from it: tangent along a generatrix.
   await page.getByRole('button', { name: /^Видалити умову/ }).click();
   await builderCondition(page, 'a:axis', 'Паралельна до осі');
-  await entry(page, 'Зміщення від осі').fill('100');
-  await expect(status(page)).toContainText('лише дотикається до циліндра');
+  await (await entry(page, 'Зміщення від осі')).fill('100');
+  await expect(await status(page)).toContainText('лише дотикається до циліндра');
   await expect(anyDownload(page)).toBeDisabled();
-  await entry(page, 'Зміщення від осі').fill('30');
+  await (await entry(page, 'Зміщення від осі')).fill('30');
   await expect(anyDownload(page)).toBeEnabled({ timeout: 30_000 });
 });
 
@@ -236,7 +237,7 @@ for (const [name, width] of [
   }) => {
     await page.setViewportSize({ width, height: 800 });
     await openCylinder(page);
-    await page.getByRole('button', { name: 'Точка на колі основи', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Точка на колі основи', exact: true }))).click();
     expect(await hasNoHorizontalOverflow(page)).toBe(true);
     await page.getByRole('button', { name: /^(Темна|Світла) тема$/ }).click();
     await expect(page.locator(`#${ID}-sphere-tool`)).toBeVisible();
@@ -247,7 +248,7 @@ for (const [name, width] of [
 test('a tap on a base circle places a point there, at a whole degree, and does not move the camera', async ({ page }) => {
   await openCylinder(page);
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
-  await page.getByRole('button', { name: 'Точка на колі основи', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Точка на колі основи', exact: true }))).click();
   const target = () =>
     page.locator('model-viewer').evaluate((element) => {
       const viewer = element as unknown as { getCameraTarget(): { x: number; y: number; z: number } };
@@ -293,7 +294,7 @@ for (const [name, offset] of [
     // O by the list: the lower base's centre, never «no centre».
     await builderCondition(page, 'p:lower-base-centre', 'Площина проходить через точку');
     await expect(page.getByText('Центра O в цього тіла немає.')).toHaveCount(0);
-    await expect(status(page)).toContainText('обертання навколо прямої');
+    await expect(await status(page)).toContainText('обертання навколо прямої');
     // O₁ by a tap on the model: the same element as «Точка O₁» in the list.
     const upper = page.locator('svg.overlay circle.builder-point[data-point="upper-base-centre"]');
     const box = await upper.boundingBox();
@@ -301,17 +302,17 @@ for (const [name, offset] of [
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await expect(page.locator(`#${ID}-element-list`)).toHaveValue('p:upper-base-centre');
     await page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
-    await expect(status(page)).toHaveText('Площину визначено однозначно.');
+    await expect(await status(page)).toHaveText('Площину визначено однозначно.');
     const axial = await exported(page);
     expect(['vertical', 'axis-parallel']).toContain(axial.section.type);
     expect(axial.section.offsetPercent).toBe(0);
     for (const share of axial.shares) expect(Math.abs(share - 0.5)).toBeLessThan(TESSELLATION_SHARE);
     // A new height and lean: the centres are the new ones, the plane still axial.
     await openSection(page, 'Висота');
-    await entry(page, 'Висота h').fill('3');
+    await (await entry(page, 'Висота h')).fill('3');
     await openSection(page, 'Нахил');
-    await entry(page, 'Зміщення верхньої основи').fill('1,2');
-    await expect(status(page)).toHaveText('Площину визначено однозначно.');
+    await (await entry(page, 'Зміщення верхньої основи')).fill('1,2');
+    await expect(await status(page)).toHaveText('Площину визначено однозначно.');
     const again = await exported(page);
     expect(again.section.offsetPercent).toBe(0);
     for (const share of again.shares) expect(Math.abs(share - 0.5)).toBeLessThan(TESSELLATION_SHARE);
@@ -323,7 +324,7 @@ test('a point at the midpoint of OO₁ and the plane perpendicular to OO₁ thro
   page,
 }) => {
   await openCylinder(page);
-  await page.getByRole('button', { name: 'Точка на відрізку', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Точка на відрізку', exact: true }))).click();
   await page.locator(`#${ID}-point-edge`).selectOption({ label: 'Вісь OO₁' });
   await page.getByRole('radio', { name: 'Середина' }).check();
   await page.getByRole('button', { name: 'Додати точку', exact: true }).click();
@@ -345,7 +346,7 @@ for (const [name, route] of [
     await openCylinder(page);
     if (route === 'base') await builderCondition(page, 'r:lower-base', 'Паралельна площині');
     else await builderCondition(page, 'a:axis', 'Перпендикулярна до осі');
-    const field = entry(page, 'Від нижньої основи');
+    const field = await entry(page, 'Від нижньої основи');
     let previous: number | undefined;
     for (const position of ['30', '50', '70']) {
       await field.fill(position);

@@ -213,11 +213,14 @@ function builderGeometry(
 
 /** A ball's height handle moves its plane by this share of the radius per step: one percent, its field's own unit. */
 export const BALL_STEP_PERCENT = 1;
+// A ball's knob stands this many radii from its plane, kept within the ball, which the view frames, so that it stays on screen:
+// with the planes within ±80 % of r, at least 0,2 r from its plane.
+const BALL_HANDLE_LENGTH = 0.4;
 
 /**
  * A ball's planes being edited on the model: the ball's outline as construction lines, its equator and two meridians, sparse and
  * round, never its facets; each plane's square in its colour by its index, its section, the engine's own contour of the ball at
- * that offset, and its one height handle beside it, which moves it along the fixed normal +Z by `BALL_STEP_PERCENT` of r a step.
+ * that offset, and its one height handle on its normal, which moves it along the fixed normal +Z by `BALL_STEP_PERCENT` of r a step.
  */
 function ballConstructionGeometry(scale: PhysicalScale, offsets: readonly number[]): ConstructionGeometry {
   const points: Record<string, readonly [number, number, number]> = {};
@@ -255,16 +258,19 @@ function ballConstructionGeometry(scale: PhysicalScale, offsets: readonly number
       [-reach, reach],
     ].map(([dx, dy], corner) => place(`Q${index}-${corner}`, [dx as number, dy as number, z]));
   });
-  // Each plane's knob beside its own section, the first towards −X and the second towards +X, so that either is told apart.
+  // Each plane's knob on its normal +Z through its centre, as the other solids' height knobs stand on theirs: up from a single
+  // plane; of two, each away from the other, so that their arms never overlap on the axis.
   const handles = offsets.map((offset, index) => {
     const z = (offset / 100) * radius;
     const id = index === 0 ? ('move' as const) : ('move-second' as const);
-    const side = index === 0 ? -0.75 * radius : 0.75 * radius;
+    const other = offsets[1 - index];
+    const up = other === undefined || offset > other || (offset === other && index === 0) ? 1 : -1;
+    const at: Vec = [0, 0, Math.max(-radius, Math.min(radius, z + up * BALL_HANDLE_LENGTH * radius))];
     return {
       id,
-      at: place(`H-${id}`, [side, 0, z]),
+      at: place(`H-${id}`, at),
       from: place(`H-${id}-from`, [0, 0, z]),
-      step: place(`H-${id}-step`, [side, 0, z + (BALL_STEP_PERCENT / 100) * radius]),
+      step: place(`H-${id}-step`, [0, 0, at[2] + (BALL_STEP_PERCENT / 100) * radius]),
     };
   });
   return {

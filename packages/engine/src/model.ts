@@ -15,10 +15,13 @@ import {
   type BoxCut,
   boxPartMinimumMm,
   boxPlane,
+  boxPlateSection,
+  boxPlateThicknessRange,
   boxSection,
   boxSplitReach,
   boxTopologyOf,
   boxVertices,
+  isBoxPlateThicknessFeasible,
   isBoxShape,
 } from './connectors/box.ts';
 import {
@@ -146,7 +149,13 @@ export interface ModelSection {
    * A second parallel plane: its plane along the same normal, above `plane`, which is then the lower of the two, and its own
    * connector of the same settings, fitted to its own section. The middle part lies between them.
    */
-  readonly secondInterface?: { readonly plane: Plane; readonly connector?: ConnectorPlan; readonly sectionIndex: 0 | 1 };
+  readonly secondInterface?: {
+    readonly plane: Plane;
+    readonly connector?: ConnectorPlan;
+    readonly sectionIndex: 0 | 1;
+    /** Its own section plate, of the same settings as `plate` on the first, centred on its plane. */
+    readonly plate?: SectionPlateGeometry;
+  };
   /**
    * Beside a second parallel plane, which of the specification's planes `plane` is, 0 the first and 1 the second, whichever lies
    * lower along the normal: what the preview colours each plane's faces by, whatever their order.
@@ -201,7 +210,8 @@ type BuiltMeshes =
       readonly type: SectionType;
       readonly plane: Plane;
       readonly parts: Readonly<Record<'lower' | 'upper', MarkedMesh>> & { readonly middle?: MarkedMesh };
-      readonly plate?: TriangleMesh;
+      /** The section plates: one on a single plane, or one on each of two parallel planes, the lower first. */
+      readonly plates: readonly TriangleMesh[];
       readonly dowels: readonly (MarkedMesh & { readonly joint?: 0 | 1 | 2 })[];
     };
 
@@ -289,8 +299,9 @@ export function generateModel(kernel: GeometryKernel, input: ModelSpecInput): Ge
   assertBoxSplit(spec);
   assertLinkedSplit(spec);
   assertRoundPairSplit(spec);
-  const plateGeometry = planPlate(spec);
+  const firstPlate = planPlate(spec);
   const pair = parallelPair(spec);
+  const plateGeometry = pair === undefined ? firstPlate : pair.lower.plate;
   const linked = linkedInterfaces(spec);
   const connector = pair !== undefined ? pair.lower.connector : linked !== undefined ? linked[0]?.connector : planConnector(spec);
   const built = withScope((track): BuiltMeshes => {
@@ -305,6 +316,51 @@ export function generateModel(kernel: GeometryKernel, input: ModelSpecInput): Ge
         middle: marked(joined.middle),
         outers: joined.outers.map(marked),
         dowels: joined.dowels.map(({ dowel, joint }) => ({ ...meshWithNewFaces(dowel, originalIds), joint })),
+      };
+    }
+    if (pair?.lower.plate !== undefined && pair.upper.plate !== undefined) {
+      const longest = spec.scale.longestDimensionMm;
+      const geometries = [pair.lower.plate, pair.upper.plate] as const;
+      const { normal } = pair.lower.plane;
+      const half = pair.lower.plate.thickness / 2;
+      // The slabs of both plates leave the solid: below the lower one, between them, above the upper one.
+      const [low, high] = [pair.lower.plane.offset, pair.upper.plane.offset];
+      const outer = splitByParallelPlanes(track, solid, normal, [low - half, high + half]);
+      const inner = splitByParallelPlanes(track, outer.middle, normal, [low + half, high - half]);
+      const plates = geometries.map((geometry, index) => {
+        const plate = buildSectionPlate(kernel, track, geometry);
+        assertFillsSlab(track, solid, plate, index === 0 ? pair.lower.plane : pair.upper.plane, half, longest);
+        return plate;
+      });
+      const first = joinThroughPlate(
+        kernel,
+        track,
+        solid,
+        { lower: outer.lower, upper: inner.middle },
+        plates[0] as Manifold,
+        geometries[0],
+        pair.lower.connector,
+        longest,
+      );
+      const second = joinThroughPlate(
+        kernel,
+        track,
+        solid,
+        { lower: first.upper, upper: outer.upper },
+        plates[1] as Manifold,
+        geometries[1],
+        pair.upper.connector,
+        longest,
+      );
+      return {
+        type: spec.section.type,
+        plane: pair.lower.plane,
+        parts: { lower: marked(first.lower), middle: marked(second.lower), upper: marked(second.upper) },
+        plates: [meshFromManifold(first.plate), meshFromManifold(second.plate)],
+        dowels: [
+          ...first.dowels.map((dowel) => ({ ...meshWithNewFaces(dowel, originalIds), joint: 0 as const })),
+          ...second.dowels.map((dowel) => ({ ...meshWithNewFaces(dowel, originalIds), joint: 1 as const })),
+        ],
       };
     }
     if (pair !== undefined) {
@@ -324,6 +380,7 @@ export function generateModel(kernel: GeometryKernel, input: ModelSpecInput): Ge
         type: spec.section.type,
         plane: pair.lower.plane,
         parts: { lower: marked(first.lower), middle: marked(second.lower), upper: marked(second.upper) },
+        plates: [],
         dowels: [
           ...first.dowels.map((dowel) => ({ ...meshWithNewFaces(dowel, originalIds), joint: 0 as const })),
           ...second.dowels.map((dowel) => ({ ...meshWithNewFaces(dowel, originalIds), joint: 1 as const })),
@@ -331,63 +388,30 @@ export function generateModel(kernel: GeometryKernel, input: ModelSpecInput): Ge
       };
     }
     const plane = spec.section.type === 'parallel-to-bases' ? sectionPlane(spec.section, solid.boundingBox()) : cutPlaneOf(spec);
-    let parts: { lower: Manifold; upper: Manifold };
-    let plate: Manifold | undefined;
+    const longest = spec.scale.longestDimensionMm;
+    let joined: JoinedParts & { readonly plate?: Manifold };
     if (plateGeometry === undefined) {
       const split = splitByPlane(track, solid, plane);
-      parts = { lower: split.negative, upper: split.positive };
+      joined = joinParts(kernel, track, solid, { lower: split.negative, upper: split.positive }, connector, longest);
     } else {
       // The slab between the plate's faces leaves the solid; nothing else moves or changes its size.
       const half = plateGeometry.thickness / 2;
       const above = splitByPlane(track, solid, { normal: plane.normal, offset: plane.offset + half });
       const below = splitByPlane(track, above.negative, { normal: plane.normal, offset: plane.offset - half });
-      parts = { lower: below.negative, upper: above.positive };
-      plate = buildSectionPlate(kernel, track, plateGeometry);
-      assertFillsSlab(track, solid, plate, plane, half, spec.scale.longestDimensionMm);
-    }
-    let dowels: readonly Manifold[] = [];
-    const longest = spec.scale.longestDimensionMm;
-    if (connector?.type === 'dovetail' && plate !== undefined) {
-      const joined = buildPlateDovetail(kernel, track, { ...parts, plate }, connector);
-      // The plate lies outside the solid by design; only its tongues must stay inside it.
-      const whole = track(solid.add(plate));
-      (connector.interfaces ?? []).forEach((face, index) => {
-        verifyDovetail(
-          kernel,
-          track,
-          { whole, upper: parts[face.part] },
-          { lower: joined.plate, upper: joined[face.part], tongue: joined.tongues[index] as Manifold },
-          interfacePlan(connector, face),
-          longest,
-        );
-      });
-      parts = { lower: checked(joined.lower), upper: checked(joined.upper) };
-      plate = checked(joined.plate);
-    } else if (plate !== undefined && connector !== undefined && connector.type !== 'magnet' && connector.type !== 'twist') {
-      const joined = buildRoundConnectors(kernel, track, { ...parts, plate }, connector as RoundConnectorPlan);
-      verifyRoundConnectors(kernel, track, solid, joined, connector as RoundConnectorPlan, longest);
-      parts = { lower: checked(joined.lower), upper: checked(joined.upper) };
-      if (joined.plate !== undefined) plate = checked(joined.plate);
-      dowels = joined.pins.map(checked);
-    } else {
-      // Without a plate, or with magnets, whose pockets lie in the parts alone and leave a plate whole between them.
-      const joined = joinParts(kernel, track, solid, parts, connector, longest);
-      parts = { lower: joined.lower, upper: joined.upper };
-      dowels = joined.dowels;
-    }
-    if (plate !== undefined) {
-      assertConnected(plate);
-      assertStanding(plate, solid, plateGeometry as SectionPlateGeometry);
+      const plate = buildSectionPlate(kernel, track, plateGeometry);
+      assertFillsSlab(track, solid, plate, plane, half, longest);
+      const parts = { lower: below.negative, upper: above.positive };
+      joined = joinThroughPlate(kernel, track, solid, parts, plate, plateGeometry, connector, longest);
     }
     return {
       type: spec.section.type,
       plane,
       parts: {
-        lower: collapseRoundingSlivers(meshWithNewFaces(parts.lower, originalIds)),
-        upper: collapseRoundingSlivers(meshWithNewFaces(parts.upper, originalIds)),
+        lower: collapseRoundingSlivers(meshWithNewFaces(joined.lower, originalIds)),
+        upper: collapseRoundingSlivers(meshWithNewFaces(joined.upper, originalIds)),
       },
-      ...(plate === undefined ? {} : { plate: meshFromManifold(plate) }),
-      dowels: dowels.map((dowel) => meshWithNewFaces(dowel, originalIds)),
+      plates: joined.plate === undefined ? [] : [meshFromManifold(joined.plate)],
+      dowels: joined.dowels.map((dowel) => meshWithNewFaces(dowel, originalIds)),
     };
   });
 
@@ -469,7 +493,11 @@ export function generateModel(kernel: GeometryKernel, input: ModelSpecInput): Ge
     return { ...solidOf(partObjectName(name, part), mesh.mesh), part, newFaces: mesh.newFaces };
   });
   // Flat, apart from its rounded corners, which the preview shades smoothly; never sheared, as it lies in the cut's frame.
-  const plates = built.plate === undefined ? [] : [plateSolid(`${name}-section-plate`, built.plate)];
+  const plates = built.plates.map((mesh, index) =>
+    built.plates.length === 1
+      ? plateSolid(`${name}-section-plate`, mesh)
+      : { ...plateSolid(`${name}-section-plate-${index + 1}`, mesh), joint: index as 0 | 1 },
+  );
   const bounds = unionBounds([...parts, ...plates].map((part) => part.measurements.bounds));
   const dowels = dowelsOf(built.dowels);
   return {
@@ -479,7 +507,7 @@ export function generateModel(kernel: GeometryKernel, input: ModelSpecInput): Ge
         ? `${name}-${sectionNames[built.type as Exclude<SectionType, 'construction'>]}${plateGeometry === undefined ? '' : '-plate'}`
         : spec.section?.type === 'horizontal'
           ? `${name}-parallel-horizontal-sections`
-          : `${name}-two-${sectionNames[built.type as Exclude<SectionType, 'construction'>]}s`,
+          : `${name}-two-${sectionNames[built.type as Exclude<SectionType, 'construction'>]}s${plateGeometry === undefined ? '' : '-plates'}`,
     spec,
     solids: [...parts, ...plates, ...dowels],
     bounds,
@@ -497,6 +525,7 @@ export function generateModel(kernel: GeometryKernel, input: ModelSpecInput): Ge
               plane: pair.upper.plane,
               sectionIndex: pair.upper.sectionIndex,
               ...(pair.upper.connector === undefined ? {} : { connector: pair.upper.connector }),
+              ...(pair.upper.plate === undefined ? {} : { plate: pair.upper.plate }),
             },
           }),
     },
@@ -543,6 +572,56 @@ function joinParts(
   const joined = buildRoundConnectors(kernel, track, parts, connector);
   verifyRoundConnectors(kernel, track, solid, joined, connector, longest);
   return { lower: checked(joined.lower), upper: checked(joined.upper), dowels: joined.pins.map(checked) };
+}
+
+/**
+ * Joins the two parts on either side of a section plate through it, by the connector planned for the plate's section, and
+ * verifies it in three dimensions; every object is tracked. A dovetail's tongues and round connectors' plugs or holes are
+ * the plate's; magnets' pockets lie in the parts alone and leave the plate whole between them. Beside a second parallel
+ * plane the parts are those already cut by it and joined at the other plate, so that the connector is verified on the final
+ * parts. The finished plate is one solid and stays on the plane the uncut solid stands on.
+ */
+function joinThroughPlate(
+  kernel: GeometryKernel,
+  track: Track,
+  solid: Manifold,
+  parts: { readonly lower: Manifold; readonly upper: Manifold },
+  plate: Manifold,
+  geometry: SectionPlateGeometry,
+  connector: ConnectorPlan | undefined,
+  longest: number,
+): JoinedParts & { readonly plate: Manifold } {
+  let joined: JoinedParts & { readonly plate: Manifold };
+  if (connector?.type === 'dovetail') {
+    const built = buildPlateDovetail(kernel, track, { ...parts, plate }, connector);
+    // The plate lies outside the solid by design; only its tongues must stay inside it.
+    const whole = track(solid.add(plate));
+    (connector.interfaces ?? []).forEach((face, index) => {
+      verifyDovetail(
+        kernel,
+        track,
+        { whole, upper: parts[face.part] },
+        { lower: built.plate, upper: built[face.part], tongue: built.tongues[index] as Manifold },
+        interfacePlan(connector, face),
+        longest,
+      );
+    });
+    joined = { lower: checked(built.lower), upper: checked(built.upper), plate: checked(built.plate), dowels: [] };
+  } else if (connector !== undefined && connector.type !== 'magnet' && connector.type !== 'twist') {
+    const built = buildRoundConnectors(kernel, track, { ...parts, plate }, connector);
+    verifyRoundConnectors(kernel, track, solid, built, connector, longest);
+    joined = {
+      lower: checked(built.lower),
+      upper: checked(built.upper),
+      plate: built.plate === undefined ? plate : checked(built.plate),
+      dowels: built.pins.map(checked),
+    };
+  } else {
+    joined = { ...joinParts(kernel, track, solid, parts, connector, longest), plate };
+  }
+  assertConnected(joined.plate);
+  assertStanding(joined.plate, solid, geometry);
+  return joined;
 }
 
 /**
@@ -696,6 +775,8 @@ interface ParallelPlane {
   /** Which of the specification's planes this is: 0 the first, 1 the second. */
   readonly sectionIndex: 0 | 1;
   readonly connector?: ConnectorPlan;
+  /** Its own section plate, where the section has plates. */
+  readonly plate?: SectionPlateGeometry;
 }
 
 /**
@@ -708,10 +789,12 @@ function parallelPair(spec: ModelSpec): { readonly lower: ParallelPlane; readonl
   if (section === undefined || !hasSecondPlane(section)) return undefined;
   const views = [section, atSecondPlane(section)].map((view, index): ParallelPlane => {
     const plan = planConnector({ ...spec, section: view });
+    const plate = planPlate({ ...spec, section: view });
     return {
       plane: planeOfView(shape, scale, view),
       sectionIndex: index as 0 | 1,
       ...(plan === undefined ? {} : { connector: plan }),
+      ...(plate === undefined ? {} : { plate }),
     };
   });
   const [lower, upper] = [...views].sort((a, b) => a.plane.offset - b.plane.offset) as [ParallelPlane, ParallelPlane];
@@ -771,17 +854,28 @@ function assertConnected(solid: Manifold): void {
 }
 
 /**
- * A section plate's geometry, refused before anything is built where it does not apply: a cylinder's and a cone's cuts and a
- * ball's horizontal one offer one, not with a twist connector, and its thickness, along the plane's normal, must leave both
- * parts. The plane itself was checked before, by the cut's own limits.
+ * A section plate's geometry, refused before anything is built where it does not apply: a cylinder's and a cone's cuts, a
+ * ball's horizontal one and every section of a solid with named vertices offer one, not with a twist connector, and its
+ * thickness, along the plane's normal, must leave both parts, and beside a second plane the part between the plates. The
+ * plane itself was checked before, by the cut's own limits. Seen from a second plane, the plate on that plane.
  */
 function planPlate({ shape, scale, section }: ModelSpec): SectionPlateGeometry | undefined {
   if (section === undefined || !('plate' in section) || section.plate === undefined) return undefined;
-  if (shape.kind !== 'cylinder' && shape.kind !== 'cone' && shape.kind !== 'ball') {
-    throw new InvalidModelSpecError(['section.plate: only a cylinder, a cone and a ball offer a section plate.']);
-  }
   if (section.connector?.type === 'twist') {
     throw new InvalidModelSpecError(['section.plate: a twist connector cannot join the parts through a section plate.']);
+  }
+  if (isBoxShape(shape)) {
+    const cut = cutOfSection(section) as BoxCut;
+    if (!isBoxPlateThicknessFeasible(shape, scale, cut)) {
+      const { max } = boxPlateThicknessRange(shape, scale, cut);
+      throw new InvalidModelSpecError([
+        `section.plate.thicknessMm: ${section.plate.thicknessMm} mm leaves a part thinner than allowed; at most ${max} mm fits here.`,
+      ]);
+    }
+    return sectionPlateGeometry(boxPlateSection(shape, scale, cut));
+  }
+  if (shape.kind !== 'cylinder' && shape.kind !== 'cone' && shape.kind !== 'ball') {
+    throw new InvalidModelSpecError(['section.plate: this solid offers no section plate.']);
   }
   const cut = cutOfSection(section) as PlateCut;
   if (!isPlateCut(cut) || !isPlateThicknessFeasible(shape, scale, cut)) {

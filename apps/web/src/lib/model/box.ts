@@ -19,7 +19,7 @@ export type BoxSolid = (typeof BOX_SOLIDS)[number];
 
 export const isBoxSolid = (kind: ShapeKind): kind is BoxSolid => (BOX_SOLIDS as readonly string[]).includes(kind);
 
-/** The numeric fields of a box solid's connector, each solid with its own, as every other solid has. */
+/** The numeric fields of a box solid's connector and section plate, each solid with its own, as every other solid has. */
 export const BOX_NUMBER_FIELDS = [
   'DovetailSize',
   'DovetailLengthPercent',
@@ -30,6 +30,8 @@ export const BOX_NUMBER_FIELDS = [
   'PlugClearanceMm',
   'DowelLowerClearanceMm',
   'DowelUpperClearanceMm',
+  'PlateThicknessMm',
+  'PlateMarginMm',
 ] as const;
 
 type BoxNumberField = (typeof BOX_NUMBER_FIELDS)[number];
@@ -50,6 +52,8 @@ type BoxChoiceFields = {
   RoundCount: 1 | 2;
   RoundProfile: ConnectorProfile;
   PartsSeparated: boolean;
+  /** Whether each of the section's planes carries a section plate. */
+  Plate: boolean;
 };
 
 type BoxChoiceField = keyof BoxChoiceFields;
@@ -68,6 +72,7 @@ export const BOX_CHOICE_FIELDS = [
   'RoundCount',
   'RoundProfile',
   'PartsSeparated',
+  'Plate',
 ] as const satisfies readonly BoxChoiceField[];
 
 /** One solid's keys, each a key of every box solid so that the code that reads them serves them all. */
@@ -190,7 +195,7 @@ export function boxShapeOf(
   return { kind, baseSideRatio, heightRatio, baseAngleDeg, offsetXRatio, offsetYRatio };
 }
 
-/** The initial choices of each box solid: no section, the parts apart once there is one, no connector. */
+/** The initial choices of each box solid: no section, the parts apart once there is one, no connector and no plate. */
 export const initialBoxChoices = (): BoxChoices =>
   Object.fromEntries(
     BOX_SOLIDS.flatMap((solid) => {
@@ -202,6 +207,7 @@ export const initialBoxChoices = (): BoxChoices =>
         RoundCount: DEFAULT_ROUND_CONNECTOR.count,
         RoundProfile: DEFAULT_CONNECTOR_PROFILE,
         PartsSeparated: true,
+        Plate: false,
       };
       return Object.entries(initial).map(([field, value]) => [`${solid}${field}`, value]);
     }),

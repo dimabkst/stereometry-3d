@@ -13,6 +13,7 @@ import {
   type PyramidShape,
   prismTopology,
   pyramidTopology,
+  SECTION_PLATE_THICKNESS_LIMITS,
   SECTION_POSITION_LIMITS,
   type Shape,
   type TetrahedronShape,
@@ -26,9 +27,12 @@ import { type PrismProportions, prismScaleMm, prismVertices } from '../shapes/pr
 import { pyramidShapeProportions } from '../shapes/pyramid.ts';
 import { pyramidScaleMm, pyramidVertices } from '../shapes/pyramid-geometry.ts';
 import {
+  type BoxPlateSection,
   type BoxSection,
   CONNECTOR_MIN_WALL_MM,
+  CONSTRAINT_ROUNDOFF_MM,
   type FrameExtent,
+  facetedPlate,
   facetedSection,
   obliqueAxes,
   type Polyhedron,
@@ -63,6 +67,8 @@ export const topologyOf = (vertices: BoxVertices): PrismTopology => {
 export interface BoxCut {
   readonly box: BoxSectionSpec;
   readonly atSecond?: true;
+  /** A section plate on each of the section's planes, of the same thickness and margin. */
+  readonly plate?: { readonly thicknessMm: number; readonly marginMm: number };
 }
 
 /**
@@ -205,8 +211,7 @@ export function boxSection(shape: BoxLikeShape, scale: PhysicalScale, cut: BoxCu
   const up: Vec3 = Math.abs(n[2]) > 1 - AXIS_ROUNDOFF ? [0, 1, 0] : [0, 0, 1];
   const u = unit(minus(up, times(n, dot(up, n))));
   const v = cross(u, n);
-  const diagonal = Math.max(...pointsOf(vertices).map((point) => length(minus(point, vertices.A))));
-  const section = facetedSection(boxPolyhedron(vertices), { n, u, v }, offset, diagonal / 2);
+  const section = facetedSection(boxPolyhedron(vertices), { n, u, v }, offset, boxRadius(vertices));
   const other = second === undefined ? undefined : cut.atSecond === true ? plane.offset : at(plane.extent, second);
   const otherOffset = other === undefined ? undefined : flipped ? -other : other;
   return {
@@ -217,6 +222,59 @@ export function boxSection(shape: BoxLikeShape, scale: PhysicalScale, cut: BoxCu
       ? {}
       : { middle: { side: otherOffset > offset ? 'positive' : 'negative', thickness: Math.abs(otherOffset - offset) } }),
   };
+}
+
+/** Half the solid's greatest distance from its vertex A, which bounds its sections' curvature-free search radius. */
+const boxRadius = (vertices: BoxVertices) => Math.max(...pointsOf(vertices).map((point) => length(minus(point, vertices.A)))) / 2;
+
+/**
+ * The section with a plate on its plane, as a cylinder's: the plate replaces the slab of thickness T centred on the plane, and
+ * the parts' faces are the polyhedron's sections at ±T/2. Beside a second plane, which carries its own plate, the part between
+ * them loses half a plate on each side: its thickness is the planes' distance less T.
+ */
+export function boxPlateSection(shape: BoxLikeShape, scale: PhysicalScale, cut: BoxCut): BoxPlateSection {
+  if (cut.plate === undefined) throw new GeometryError('A plate section takes the plate it is built with.');
+  const vertices = boxVertices(shape, scale);
+  const centre = boxSection(shape, scale, cut);
+  const plated = facetedPlate(boxPolyhedron(vertices), centre, cut.plate, boxRadius(vertices));
+  const { thicknessMm } = cut.plate;
+  const thinner = (section: BoxSection): BoxSection =>
+    section.middle === undefined
+      ? section
+      : { ...section, middle: { ...section.middle, thickness: section.middle.thickness - thicknessMm } };
+  return {
+    ...thinner(centre),
+    ...plated,
+    interfaces: { lower: thinner(plated.interfaces.lower), upper: thinner(plated.interfaces.upper) },
+    type: 'box-plate',
+    baseType: 'box-section',
+  };
+}
+
+/**
+ * The plate thicknesses that leave each part at least one wall beyond its face along the normal, as for the other solids
+ * (see `plateThicknessRange`); beside a second plane the part between the plates too keeps a usable thickness, see
+ * `boxPartMinimumMm`. min > max when none does.
+ */
+export function boxPlateThicknessRange(shape: BoxLikeShape, scale: PhysicalScale, cut: BoxCut): FrameExtent {
+  const vertices = boxVertices(shape, scale);
+  const plane = boxPlane(vertices, cut.box);
+  const offsets = [plane.offset];
+  const second = cut.box.secondPositionPercent;
+  if (second !== undefined) offsets.push(at(plane.extent, second));
+  const reach = Math.min(...offsets.map((offset) => Math.min(offset - plane.extent.min, plane.extent.max - offset)));
+  let room = 2 * (reach - CONNECTOR_MIN_WALL_MM);
+  const [first, other] = offsets as [number, number?];
+  if (other !== undefined) room = Math.min(room, Math.abs(other - first) - boxPartMinimumMm(plane.extent));
+  return { min: SECTION_PLATE_THICKNESS_LIMITS.min, max: Math.min(SECTION_PLATE_THICKNESS_LIMITS.max, room) };
+}
+
+/** Whether the plate's thickness fits the section, up to the plans' roundoff. */
+export function isBoxPlateThicknessFeasible(shape: BoxLikeShape, scale: PhysicalScale, cut: BoxCut): boolean {
+  if (cut.plate === undefined) return true;
+  const range = boxPlateThicknessRange(shape, scale, cut);
+  const thickness = cut.plate.thicknessMm;
+  return thickness >= range.min - CONSTRAINT_ROUNDOFF_MM && thickness <= range.max + CONSTRAINT_ROUNDOFF_MM;
 }
 
 /**

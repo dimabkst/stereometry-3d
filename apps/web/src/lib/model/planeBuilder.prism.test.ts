@@ -1,4 +1,3 @@
-import { boxPlane } from '@diploma-3d/engine';
 import {
   constructionSolidOf,
   helperGeometry,
@@ -289,16 +288,14 @@ describe('the two angles: a trace in a face, and between planes', () => {
         ['A', 'B'],
       );
       const { pose } = planeOf(angled);
-      const legacy = boxPlane(
-        solid.vertices as never,
-        {
-          type: 'longitudinal',
-          trace: 'angle',
-          traceAngleDeg: 30,
-          positionPercent: 50,
-        } as never,
-      );
-      expect(Math.abs(Math.abs(dot(pose.normal, legacy.normal as unknown as Vec)) - 1)).toBeLessThan(1e-12);
+      // The plane holds the direction of AA₁, and its trace in the base, n × z, makes 30° with AB.
+      const [a, b, a1] = (['A', 'B', 'A1'] as const).map((name) => solid.vertices[name] as Vec) as [Vec, Vec, Vec];
+      const lateral: Vec = [a1[0] - a[0], a1[1] - a[1], a1[2] - a[2]];
+      expect(Math.abs(dot(pose.normal, lateral))).toBeLessThan(1e-12);
+      const trace: Vec = [pose.normal[1], -pose.normal[0], 0];
+      const ab: Vec = [b[0] - a[0], b[1] - a[1], 0];
+      const cosine = Math.abs(dot(trace, ab)) / (Math.hypot(...trace) * Math.hypot(...ab));
+      expect(cosine).toBeCloseTo(Math.cos(Math.PI / 6), 12);
       expect(pose.normal[2]).toBeCloseTo(0, 12);
       expect(statusOf(angled).text).toContain('лишається зсув');
     }

@@ -113,7 +113,15 @@ export interface HelperToolDraft {
 
 /** The builder's tools as the page has them, apart from its state: the auxiliary construction open, and its progress. */
 export interface BuilderTools {
+  /** The construction whose editor is open; one at a time. */
   readonly tool: BuilderTool | undefined;
+  /** A construction left unfinished by «← До перерізу» or «Готово»: its draft below is kept until it is reopened or discarded. */
+  readonly parked: BuilderTool | undefined;
+  /**
+   * A generatrix's or a diameter's editor that opened the circle point's editor for a point of its own: its draft as it was,
+   * which the new point is chosen in once made, or which comes back as it was if the point is not made.
+   */
+  readonly returnTo: { readonly tool: 'generator' | 'diameter'; readonly sphereDraft: SphereDraft } | undefined;
   readonly pointDraft: PointDraft;
   /** The diagonal's first vertex, picked on the model. */
   readonly diagonalFirst: BoxVertex | undefined;
@@ -128,6 +136,8 @@ export const sphereDraftFor = (): SphereDraft => ({ editing: undefined, azimuth:
 
 export const initialTools = (): BuilderTools => ({
   tool: undefined,
+  parked: undefined,
+  returnTo: undefined,
   pointDraft: { editing: undefined, edge: ['A', 'B'], mode: 'midpoint', first: '1', second: '2' },
   diagonalFirst: undefined,
   helperDraft: { face: undefined, vertex: undefined, side: undefined },
@@ -159,7 +169,7 @@ export function sphereHelperDraftOf(tools: BuilderTools): HelperDraft | { readon
   }
   if (tool === 'generator') {
     return sphereDraft.through === ''
-      ? { error: 'Оберіть точку кола нижньої основи.' }
+      ? { error: 'Оберіть точку кола основи.' }
       : { kind: 'generator', through: sphereDraft.through };
   }
   if (tool !== 'diameter') return undefined;
@@ -263,6 +273,10 @@ export interface BuilderPanel {
   readonly options: readonly { readonly value: string; readonly label: string; readonly group: string }[];
   readonly tools: BuilderTools;
   readonly catalog: readonly { readonly tool: BuilderTool | 'height'; readonly label: string }[];
+  /** The construction's editor while one is open: its title and, when an element is being changed, which. */
+  readonly editor: EditorTitle | undefined;
+  /** A construction left unfinished, to reopen or discard from the overview. */
+  readonly draft: EditorTitle | undefined;
   /** A triangle's tool as open: its face, vertex or side to choose by name, and what it still needs. */
   readonly triangleTool:
     | {
@@ -313,7 +327,8 @@ export interface BuilderPanel {
   readonly edges: readonly { readonly value: string; readonly label: string }[];
   /** The point's edge among `edges`, whichever way it is oriented. */
   readonly edgeKey: string;
-  readonly points: readonly { readonly id: string; readonly title: string }[];
+  /** `title` names a point in full; `summary`, after its name, says where it is: "на AB · AM : MB = 1 : 2". */
+  readonly points: readonly { readonly id: string; readonly name: string; readonly title: string; readonly summary: string }[];
   readonly helpers: readonly {
     readonly id: string;
     readonly title: string;
@@ -368,6 +383,43 @@ export interface BuilderPanel {
       }
     | { readonly canAdd: boolean }
     | undefined;
+}
+
+/** A construction's editor as titled: its catalog name, and the element it changes, if it changes one. */
+export interface EditorTitle {
+  readonly tool: BuilderTool;
+  readonly title: string;
+  readonly editing: string | undefined;
+  /** The construction this one was opened from, to go back to: a generatrix's or a diameter's, for a point of its own. */
+  readonly returnTo: string | undefined;
+}
+
+/** Whether the draft kept for a construction changes an element rather than adds one. */
+export const editsElement = (tools: BuilderTools): boolean =>
+  (tools.parked ?? tools.tool) === 'point'
+    ? tools.pointDraft.editing !== undefined
+    : tools.sphereDraft.editing !== undefined && (tools.parked ?? tools.tool) === 'rim';
+
+function editorTitle(
+  state: BuilderState,
+  tools: BuilderTools,
+  tool: BuilderTool | undefined,
+  points: readonly NamedPoint[],
+): EditorTitle | undefined {
+  if (tool === undefined) return undefined;
+  const titleOf = (of: BuilderTool) => catalogOf(state.solid).find((entry) => entry.tool === of)?.label ?? '';
+  const title = titleOf(tool);
+  const returnTo = tool === tools.tool && tools.returnTo !== undefined ? titleOf(tools.returnTo.tool) : undefined;
+  const changed =
+    tool === 'point'
+      ? state.points.find((point) => point.id === tools.pointDraft.editing)?.name
+      : tool === 'rim'
+        ? (() => {
+            const helper = state.helpers.find((entry) => entry.id === tools.sphereDraft.editing);
+            return helper === undefined ? undefined : helperTitle(state, helper, points);
+          })()
+        : undefined;
+  return { tool, title, editing: changed, returnTo };
 }
 
 const sideKey = (side: readonly [BoxVertex, BoxVertex]) => `${side[0]}-${side[1]}`;
@@ -620,6 +672,8 @@ export function builderPanel(
     options: listed,
     tools,
     catalog: catalogOf(solid),
+    editor: editorTitle(state, tools, tools.tool, points),
+    draft: editorTitle(state, tools, tools.parked, points),
     triangleTool: triangleToolOf(state, tools),
     sphereTool: sphereToolOf(state, tools, points),
     chordTool: chordToolOf(tools, points),
@@ -630,7 +684,7 @@ export function builderPanel(
       ? 'Оберіть вісь SO, твірну, хорду чи діаметр основи нижче або клацніть його на моделі.'
       : round
         ? 'Оберіть вісь OO₁, твірну, хорду чи діаметр основи нижче або клацніть його на моделі.'
-        : 'Клацніть ребро на моделі або оберіть його нижче, у «Точка на ребрі».',
+        : 'Клацніть ребро на моделі або оберіть його нижче.',
     pointName: state.points.find((point) => point.id === tools.pointDraft.editing)?.name ?? nextPointName(state),
     edges: round
       ? [
@@ -647,10 +701,25 @@ export function builderPanel(
           const edge = solid.topology.edges.find(([a, b]) => (a === p && b === q) || (a === q && b === p));
           return edge === undefined ? '' : `${edge[0]}-${edge[1]}`;
         })(),
-    points: state.points.map((point) => ({
-      id: point.id,
-      title: `${point.name} — ${points.find((entry) => entry.id === point.id)?.detail ?? pointDetail(point)}`,
-    })),
+    points: state.points.map((point) => {
+      const detail = points.find((entry) => entry.id === point.id)?.detail ?? pointDetail(point);
+      // The segment as the point's ratio runs along it, from its first end.
+      const along = round
+        ? (() => {
+            const names = segmentOf(point.segment)?.names;
+            return names === undefined ? undefined : point.reversed === true ? `${names[1]}${names[0]}` : names.join('');
+          })()
+        : point.edge === undefined
+          ? undefined
+          : segmentName(point.edge);
+      const where = point.mode === 'midpoint' ? 'середина' : detail;
+      return {
+        id: point.id,
+        name: point.name,
+        title: `${point.name} — ${detail}`,
+        summary: along === undefined ? `— ${detail}` : `на ${along} · ${where}`,
+      };
+    }),
     helpers: state.helpers.map((helper) => {
       const same = coincidentKinds(solid, helper);
       const notes = [
@@ -734,7 +803,7 @@ function sphereToolOf(state: BuilderState, tools: BuilderTools, points: readonly
   if (tool !== 'diameter' && tool !== 'rim' && tool !== 'generator') return undefined;
   const axis = axisOf(state.solid) ?? [0, 0, 1];
   const radius = state.solid.cylinder?.radius ?? state.solid.cone?.radius ?? 0;
-  // The points a diameter or a generatrix goes through: of a base's circle, the lower one for a generatrix.
+  // The points a diameter or a generatrix goes through: of either base's circle.
   const onCircles = points.filter((point) => {
     if (point.at === undefined) return false;
     const lower = Math.abs(point.at[2]) < 1e-9;
@@ -742,7 +811,7 @@ function sphereToolOf(state: BuilderState, tools: BuilderTools, points: readonly
     const upper = state.solid.cylinder !== undefined && Math.abs(point.at[2] - axis[2]) < 1e-9;
     const centre: Vec = lower ? [0, 0, 0] : axis;
     const onCircle = (lower || upper) && Math.abs(Math.hypot(...minus(point.at, centre)) - radius) < 1e-9;
-    return onCircle && (tool !== 'generator' || lower);
+    return onCircle;
   });
   const draft = sphereHelperDraftOf(tools);
   const error =
@@ -765,8 +834,8 @@ function sphereToolOf(state: BuilderState, tools: BuilderTools, points: readonly
           ? state.solid.cone !== undefined
             ? 'Твірна SA іде від точки A кола основи до вершини S. Клацніть точку на моделі або оберіть її нижче; спершу ' +
               'поставте її «Точкою на колі основи».'
-            : 'Твірна AA₁ іде від точки A кола нижньої основи до верхньої: A₁ = A + (O₁ − O). Клацніть точку на моделі або ' +
-              'оберіть її нижче; спершу поставте її «Точкою на колі основи».'
+            : 'Твірна AA₁ іде через точку кола будь-якої основи паралельно осі: A₁ = A + (O₁ − O). Клацніть точку на моделі ' +
+              'або оберіть її нижче.'
           : 'Діаметр основи проходить через її центр і обрану точку кола; протилежний кінець отримає нову назву.',
     azimuth: sphereDraft.azimuth,
     error,
@@ -1058,7 +1127,16 @@ export type BuilderEvent =
   | { readonly kind: 'number'; readonly key: NumberKey; readonly text: string }
   | { readonly kind: 'add-second' }
   | { readonly kind: 'remove-second' }
-  | { readonly kind: 'tool'; readonly tool: BuilderTool | undefined }
+  /** A construction's editor opened from the catalog: its draft kept from before when it was left unfinished. */
+  | { readonly kind: 'tool'; readonly tool: BuilderTool }
+  /** «← До перерізу»: the editor closed, its draft kept; «Скасувати»: closed, its draft discarded, nothing built. */
+  | { readonly kind: 'editor-back' }
+  | { readonly kind: 'editor-cancel' }
+  /** The construction left unfinished, reopened or discarded from the overview. */
+  | { readonly kind: 'draft-resume' }
+  | { readonly kind: 'draft-discard' }
+  /** From a generatrix's or a diameter's editor: the circle point's editor, coming back with the point made. */
+  | { readonly kind: 'add-circle-point' }
   | { readonly kind: 'point-draft'; readonly draft: Partial<Omit<PointDraft, 'editing'>> }
   | { readonly kind: 'point-save' }
   | { readonly kind: 'point-edit'; readonly id: string }

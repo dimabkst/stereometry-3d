@@ -3,9 +3,9 @@
  * over the viewer, frame by frame where a transition could show two revisions at once.
  */
 import { expect, type Page, test } from '@playwright/test';
-import { collectErrors, openAllSections, previewViewport, shapeSelect, startBuilder } from './helpers.ts';
+import { collectErrors, figureField, openAllSections, previewViewport, shapeSelect, shown, startBuilder } from './helpers.ts';
 
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 const loaded = (page: Page) =>
   expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
 
@@ -14,7 +14,7 @@ async function builder(page: Page, label: string, choices: Record<string, string
   await page.goto('/');
   await shapeSelect(page).selectOption({ label });
   await openAllSections(page);
-  for (const [field, option] of Object.entries(choices)) await entry(page, field).selectOption({ label: option });
+  for (const [field, option] of Object.entries(choices)) await (await entry(page, field)).selectOption({ label: option });
   await startBuilder(page);
   await loaded(page);
 }
@@ -55,7 +55,7 @@ test.describe('a prism’s section in the construction view', () => {
     }) => {
       const errors = collectErrors(page);
       await builder(page, label, choices);
-      const recorded = await frames(page, () => entry(page, 'Кут до площини основи').fill('35'));
+      const recorded = await frames(page, async () => (await entry(page, 'Кут до площини основи')).fill('35'));
       // Every frame after the first change shows the section with the plane; no frame shows the plane alone or a stale knob.
       const changed = recorded.findIndex((frame) => frame.plane !== recorded[0]?.plane);
       expect(changed).toBeGreaterThanOrEqual(0);
@@ -208,7 +208,7 @@ test('both rotation knobs, dragged far, back and again, stay on their arms and t
       id,
     );
   }
-  check(await knobFrames(page, () => entry(page, 'Кут до площини основи').fill('40')));
+  check(await knobFrames(page, async () => (await entry(page, 'Кут до площини основи')).fill('40')));
   const slider = (await page.getByRole('slider', { name: 'Напрям нахилу' }).boundingBox()) as {
     x: number;
     y: number;
@@ -224,7 +224,7 @@ test('both rotation knobs, dragged far, back and again, stay on their arms and t
     }),
   );
   // Near the vertical and edge on, the camera turned between drags.
-  await entry(page, 'Кут до площини основи').fill('88');
+  await (await entry(page, 'Кут до площини основи')).fill('88');
   const viewer = (await page.locator('model-viewer').boundingBox()) as { x: number; y: number; width: number; height: number };
   await page.mouse.move(viewer.x + 20, viewer.y + viewer.height - 20);
   await page.mouse.down();
@@ -257,13 +257,13 @@ test('the plane just added turns at once: two rotation knobs apart beside the mo
   };
   const [tilt, turn] = [await at('tilt'), await at('turn')];
   expect(Math.hypot(tilt.x - turn.x, tilt.y - turn.y)).toBeGreaterThan(20);
-  await expect(entry(page, 'Кут до площини основи')).toHaveValue('0');
+  await expect(await entry(page, 'Кут до площини основи')).toHaveValue('0');
   // Dragging the second knob tilts the horizontal plane, which a turn about the vertical could not.
   await page.mouse.move(turn.x, turn.y);
   await page.mouse.down();
   await page.mouse.move(turn.x + 30, turn.y + 30, { steps: 5 });
   await page.mouse.up();
-  await expect(entry(page, 'Кут до площини основи')).not.toHaveValue('0');
+  await expect(await entry(page, 'Кут до площини основи')).not.toHaveValue('0');
 });
 
 const orbit = (page: Page) =>
@@ -304,10 +304,11 @@ test('the ball’s section is edited on the model as any other: translucent, its
   await expect(page.locator('[data-guide-plane="equator"]').first()).toBeAttached();
   await expect(page.locator('circle[data-handle]')).toHaveCount(1);
   await expect(page.locator('circle[data-handle="move"]')).toHaveCount(1);
-  for (const label of ['Кут до площини основи', 'Напрям нахилу']) await expect(entry(page, label)).toHaveCount(0);
+  for (const label of ['Кут до площини основи', 'Напрям нахилу'])
+    await expect(page.getByLabel(label, { exact: true })).toHaveCount(0);
   const inside = await orbit(page);
   // The handle moves the plane up along its normal: the offset, its slider and the drawing follow; the model waits.
-  const offset = entry(page, 'Зміщення від центра');
+  const offset = await entry(page, 'Зміщення від центра');
   const start = await knob(page, 'move');
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
@@ -327,13 +328,13 @@ test('the ball’s section is edited on the model as any other: translucent, its
   await expect(offset).toHaveValue(String(dragged).replace('.', ','));
   // Done: the solid model again, the camera as it was; and back into the editing.
   const edited = await orbit(page);
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   await expect(page.locator('circle[data-handle]')).toHaveCount(0);
   await expect(page.locator('polygon[data-plane]')).toHaveCount(0);
   await loaded(page);
   await page.waitForTimeout(500);
   const done = await orbit(page);
-  await page.getByRole('button', { name: 'Обирати на моделі', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Обирати на моделі', exact: true }))).click();
   await expect(page.locator('circle[data-handle="move"]')).toHaveCount(1);
   await page.waitForTimeout(500);
   // Leaving and entering show the parts apart and together: the camera stays exactly as it was.
@@ -346,11 +347,11 @@ test('the ball’s section is edited on the model as any other: translucent, its
 test('with two planes each has its own handle and colour; only the one dragged moves', async ({ page }) => {
   await ball(page);
   await page.getByRole('button', { name: 'Додати переріз', exact: true }).click();
-  await entry(page, 'Зміщення від центра').fill('-40');
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+  await (await entry(page, 'Зміщення від центра')).fill('-40');
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
   const [first, second] = [
-    entry(page, 'Перший переріз: зміщення від центра'),
-    entry(page, 'Другий переріз: зміщення від центра'),
+    await entry(page, 'Перший переріз: зміщення від центра'),
+    await entry(page, 'Другий переріз: зміщення від центра'),
   ];
   await second.fill('40');
   await loaded(page);
@@ -370,8 +371,8 @@ test('with two planes each has its own handle and colour; only the one dragged m
 
 test('no figure shows the plane’s rise indicator any more', async ({ page }) => {
   await builder(page, 'Куб');
-  await entry(page, 'Кут до площини основи').fill('30');
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await entry(page, 'Кут до площини основи')).fill('30');
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   await loaded(page);
   await expect(page.getByText('підйом площини')).toHaveCount(0);
   await expect(page.locator('[data-direction]')).toHaveCount(0);
@@ -384,25 +385,25 @@ test('prisms and pyramids offer a rectangle, a rhombus and a parallelogram base,
     await page.goto('/');
     await shapeSelect(page).selectOption({ label: solid });
     await openAllSections(page);
-    const type = entry(page, 'Тип основи');
+    const type = await entry(page, 'Тип основи');
     const labels = await type.locator('option').allTextContents();
     for (const label of ['Правильний багатокутник', 'Трикутник', 'Прямокутник', 'Ромб', 'Паралелограм', 'Трапеція']) {
       expect(labels).toContain(label);
     }
     await type.selectOption({ label: 'Прямокутник' });
-    await expect(entry(page, 'Сторона AD')).toBeVisible();
-    await expect(entry(page, 'Кут BAD')).toHaveCount(0);
-    await entry(page, 'Сторона AD').fill('1');
+    await expect(await entry(page, 'Сторона AD')).toBeVisible();
+    await expect(page.getByLabel('Кут BAD', { exact: true })).toHaveCount(0);
+    await (await entry(page, 'Сторона AD')).fill('1');
     // A square is still the rectangle chosen.
     await expect(type.locator('option:checked')).toHaveText('Прямокутник');
     await type.selectOption({ label: 'Ромб' });
-    await expect(entry(page, 'Кут BAD')).toBeVisible();
-    await expect(entry(page, 'Сторона AD')).toHaveCount(0);
-    await entry(page, 'Кут BAD').fill('90');
+    await expect(await entry(page, 'Кут BAD')).toBeVisible();
+    await expect(page.getByLabel('Сторона AD', { exact: true })).toHaveCount(0);
+    await (await entry(page, 'Кут BAD')).fill('90');
     await expect(type.locator('option:checked')).toHaveText('Ромб');
     await type.selectOption({ label: 'Паралелограм' });
-    await expect(entry(page, 'Сторона AD')).toBeVisible();
-    await expect(entry(page, 'Кут BAD')).toBeVisible();
+    await expect(await entry(page, 'Сторона AD')).toBeVisible();
+    await expect(await entry(page, 'Кут BAD')).toBeVisible();
     await loaded(page);
   }
 });
@@ -410,21 +411,21 @@ test('prisms and pyramids offer a rectangle, a rhombus and a parallelogram base,
 /** The panel of problems beside the preview, and whether it lies within the window. */
 const problemsPanel = (page: Page) => page.locator('[data-problems]');
 const handlesShown = (page: Page) => page.locator('circle[data-handle], polygon[data-plane]');
-const done = (page: Page) => page.getByRole('button', { name: 'Готово', exact: true });
-const pick = (page: Page) => page.getByRole('button', { name: 'Обирати на моделі', exact: true });
+const done = (page: Page) => shown(page, page.getByRole('button', { name: 'Готово', exact: true }));
+const pick = (page: Page) => shown(page, page.getByRole('button', { name: 'Обирати на моделі', exact: true }));
 
 /** The screenshot's prism plane, set by its numbers outside the editing: 100 mm, 65°, 81,2024°, its position as given. */
 async function screenshotPlane(page: Page, position: string) {
-  await entry(page, 'Кут до площини основи').fill('65');
-  await entry(page, 'Напрям нахилу').fill('81,2024');
-  await entry(page, 'Положення').fill(position);
+  await (await entry(page, 'Кут до площини основи')).fill('65');
+  await (await entry(page, 'Напрям нахилу')).fill('81,2024');
+  await (await entry(page, 'Положення')).fill(position);
 }
 
 test('outside the editing, a plane valid, then unprintable, then valid again never looks like the editing', async ({ page }) => {
   const errors = collectErrors(page);
   await builder(page, 'Призма');
-  await entry(page, 'Найбільший габарит').fill('100');
-  await done(page).click();
+  await (await entry(page, 'Найбільший габарит')).fill('100');
+  await (await done(page)).click();
   await expect(handlesShown(page)).toHaveCount(0);
   await screenshotPlane(page, '50');
   await loaded(page);
@@ -432,16 +433,16 @@ test('outside the editing, a plane valid, then unprintable, then valid again nev
   const download = page.getByRole('button', { name: /^Завантажити частини/ });
   await expect(download).toBeEnabled();
   // 95 %: the parts would be too thin. The last valid model stays, said so, never the construction view or the whole solid.
-  await entry(page, 'Положення').fill('95');
+  await (await entry(page, 'Положення')).fill('95');
   await expect(problemsPanel(page)).toContainText('Переріз не придатний до друку');
   await expect(problemsPanel(page)).toContainText('показано останню правильну модель');
-  await expect(page.getByText('Показано останню правильну модель', { exact: true })).toBeVisible();
+  await expect(page.getByText('Показано останню правильну модель', { exact: true }).first()).toBeVisible();
   await expect(download).toBeDisabled();
   await page.waitForTimeout(600);
   await expect(handlesShown(page)).toHaveCount(0);
-  await expect(pick(page)).toBeVisible();
+  await expect(await pick(page)).toBeVisible();
   // Back to a valid plane: the problem goes, the normal model of it comes, and its export.
-  await entry(page, 'Положення').fill('40');
+  await (await entry(page, 'Положення')).fill('40');
   await expect(problemsPanel(page)).toHaveCount(0);
   await loaded(page);
   await expect(download).toBeEnabled();
@@ -454,28 +455,30 @@ test('«Готово» leaves the editing at once: valid, unprintable, an unfit 
 }) => {
   await builder(page, 'Призма');
   const leave = async () => {
-    await done(page).click();
+    // Back from the connector's settings on the figure's screen, which ended the picking: the section's, picking again.
+    if (!(await page.getByRole('button', { name: 'Готово', exact: true }).isVisible())) await (await pick(page)).click();
+    await (await done(page)).click();
     await expect(handlesShown(page)).toHaveCount(0);
-    await expect(pick(page)).toBeVisible();
+    await expect(await pick(page)).toBeVisible();
     // A model or a check arriving afterwards never brings the editing back.
     await page.waitForTimeout(700);
     await expect(handlesShown(page)).toHaveCount(0);
-    await pick(page).click();
+    await (await pick(page)).click();
     await expect(page.locator('circle[data-handle]').first()).toBeVisible();
   };
   await leave();
-  await entry(page, 'Положення').fill('95');
+  await (await entry(page, 'Положення')).fill('95');
   await expect(problemsPanel(page)).toContainText('Переріз не придатний до друку');
   await leave();
-  await entry(page, 'Положення').fill('50');
+  await (await entry(page, 'Положення')).fill('50');
   await openAllSections(page);
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Магнітні гнізда' });
-  await entry(page, 'Діаметр магніту, мм').fill('30');
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Магнітні гнізда' });
+  await (await entry(page, 'Діаметр магніту, мм')).fill('30');
   await expect(problemsPanel(page)).toBeVisible();
   await leave();
   // Pending: an edit, and at once out of the editing.
-  await entry(page, 'Діаметр магніту, мм').fill('6');
-  await entry(page, 'Положення').fill('45');
+  await (await entry(page, 'Діаметр магніту, мм')).fill('6');
+  await (await entry(page, 'Положення')).fill('45');
   await leave();
 });
 
@@ -483,11 +486,11 @@ test('a section’s and a connector’s problems are said the same way, beside t
   page,
 }) => {
   await builder(page, 'Куб');
-  await done(page).click();
+  await (await done(page)).click();
   await openAllSections(page);
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Магнітні гнізда' });
-  await entry(page, 'Кількість пар магнітів').fill('12');
-  await entry(page, 'Діаметр магніту, мм').fill('30');
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Магнітні гнізда' });
+  await (await entry(page, 'Кількість пар магнітів')).fill('12');
+  await (await entry(page, 'Діаметр магніту, мм')).fill('30');
   await expect(problemsPanel(page)).toContainText('Кріплення не вміщується');
   // No large message over the model's middle: the panel in the preview's corner, the model and its controls free.
   await expect(page.locator('.viewport-status.error')).toHaveCount(0);
@@ -506,18 +509,18 @@ test('a section’s and a connector’s problems are said the same way, beside t
   expect(cx < panel.x || cx > panel.x + panel.width || cy < panel.y || cy > panel.y + panel.height).toBe(true);
   // Its way to the controls, on request: the connector's group open and its choice focused.
   await problemsPanel(page).getByRole('button', { name: 'Показати кріплення' }).click();
-  await expect(entry(page, 'Тип кріплення')).toBeFocused();
+  await expect(await figureField(page, 'Тип кріплення')).toBeFocused();
   // A field refused is said there too, as the section's limit is; the editing stays open to them all.
-  await entry(page, 'Діаметр магніту, мм').fill('0');
+  await (await entry(page, 'Діаметр магніту, мм')).fill('0');
   await expect(problemsPanel(page)).toContainText('Діаметр магніту, мм');
-  await pick(page).click();
-  await entry(page, 'Положення').fill('95');
+  await (await pick(page)).click();
+  await (await entry(page, 'Положення')).fill('95');
   await expect(problemsPanel(page)).toContainText('Переріз не придатний до друку');
   await expect(page.locator('circle[data-handle]').first()).toBeVisible();
   // Recovered: every problem gone, the export back.
-  await entry(page, 'Положення').fill('50');
-  await entry(page, 'Діаметр магніту, мм').fill('6');
-  await entry(page, 'Кількість пар магнітів').fill('3');
+  await (await entry(page, 'Положення')).fill('50');
+  await (await entry(page, 'Діаметр магніту, мм')).fill('6');
+  await (await entry(page, 'Кількість пар магнітів')).fill('3');
   await expect(problemsPanel(page)).toHaveCount(0);
   await loaded(page);
   await expect(page.getByRole('button', { name: /^Завантажити частини/ })).toBeEnabled();
@@ -605,8 +608,8 @@ test('each rotation knob, as painted, stays on its arm and goes the pointer’s 
   await builder(page, 'Призма');
   const problems: string[] = [];
   const plane = async (angle: string, direction: string) => {
-    await entry(page, 'Кут до площини основи').fill(angle);
-    await entry(page, 'Напрям нахилу').fill(direction);
+    await (await entry(page, 'Кут до площини основи')).fill(angle);
+    await (await entry(page, 'Напрям нахилу')).fill(direction);
     await page.waitForTimeout(200);
     problems.push(...(await knobsPaintedAtArmEnds(page)));
   };

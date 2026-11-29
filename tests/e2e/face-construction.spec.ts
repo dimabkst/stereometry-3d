@@ -16,6 +16,7 @@ import {
   previewViewport,
   selectSolid,
   shapeSelect,
+  shown,
   smallerShare,
   startBuilder,
   vertexOnScreen,
@@ -25,7 +26,7 @@ type Vec3 = readonly [number, number, number];
 const along = (p: Vec3, q: Vec3, m: number, n: number): Vec3 =>
   [0, 1, 2].map((i) => (p[i] as number) + (m / (m + n)) * ((q[i] as number) - (p[i] as number))) as unknown as Vec3;
 const list = (page: Page) => page.locator('[id$="-builder-element-list"]');
-const status = (page: Page) => page.locator('[id$="-builder-status"]').first();
+const status = (page: Page) => shown(page, page.locator('[id$="-builder-status"]').first());
 const partsButton = (page: Page) => page.getByRole('button', { name: /^Завантажити частини|^Завантажити 3MF/ });
 const through = (page: Page) => page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
 
@@ -99,7 +100,7 @@ test('cube: the base at the midpoint and through a point at 1 : 2; the top face 
   await page.getByRole('button', { name: 'Паралельна грані', exact: true }).click();
   expectSameOutline((await outlines(page)).first, before.first);
   // D: a second plane at 60 %, its own position: three parts; the first plane's point is not the second's.
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
   await page.getByLabel('Другий переріз: положення', { exact: true }).fill('60');
   file = await builderExport(page);
   expect(file.names).toEqual(['cube-lower-part', 'cube-middle-part', 'cube-upper-part']);
@@ -143,29 +144,31 @@ test('a ratio not valid, a plane on a face and one too near it are each said at 
   const errors = collectErrors(page);
   await start(page);
   await builderCondition(page, 'f:ABCD', 'Паралельна грані');
-  await page.getByRole('button', { name: 'Точка на ребрі', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Точка на ребрі', exact: true }))).click();
   await page.locator('#cube-builder-point-edge').selectOption('A-A1');
   await page.getByRole('radio', { name: 'За відношенням' }).check();
   await page.locator('#cube-builder-ratio-first').fill('абв');
   await page.getByRole('button', { name: 'Додати точку' }).click();
-  await expect(page.getByText('Введіть обидві частини відношення числами, наприклад 1 і 2.')).toBeVisible();
-  await expect(page.getByText('Модель не оновлено')).toHaveCount(0);
+  await expect(page.getByText('Введіть обидві частини відношення числами, наприклад 1 і 2.').first()).toBeVisible();
+  // Said beside the builder and among the problems, never as a message over the model.
+  await expect(page.locator('.viewport-status')).toHaveCount(0);
   // 0 : 1: the plane is ABCD itself.
   await page.locator('#cube-builder-ratio-first').fill('0');
   await page.locator('#cube-builder-ratio-second').fill('1');
   await page.getByRole('button', { name: 'Додати точку' }).click();
   await through(page);
-  await expect(status(page)).toContainText('збігається з гранню ABCD');
+  await expect(await status(page)).toContainText('збігається з гранню ABCD');
   await expect(partsButton(page)).toBeDisabled();
   // 1 : 99: too near the face to print.
-  await page.locator('li[data-point]').getByRole('button', { name: 'Змінити' }).click();
+  await (await shown(page, page.locator('li[data-point]'))).getByRole('button', { name: 'Змінити' }).click();
   await page.locator('#cube-builder-ratio-first').fill('1');
   await page.locator('#cube-builder-ratio-second').fill('99');
   await page.getByRole('button', { name: 'Зберегти точку' }).click();
   await expect(page.locator('#cube-builder-limit')).toContainText('Обмеження друку');
-  await expect(page.getByText('Модель не оновлено')).toHaveCount(0);
+  // Said beside the builder and among the problems, never as a message over the model.
+  await expect(page.locator('.viewport-status')).toHaveCount(0);
   // The arrows step as elsewhere; a valid ratio gives the section back.
-  await page.locator('li[data-point]').getByRole('button', { name: 'Змінити' }).click();
+  await (await shown(page, page.locator('li[data-point]'))).getByRole('button', { name: 'Змінити' }).click();
   await page.locator('#cube-builder-ratio-second').fill('2');
   await page.getByRole('button', { name: 'MA₁: зменшити на 1', exact: true }).click();
   await expect(page.locator('#cube-builder-ratio-second')).toHaveValue('1');

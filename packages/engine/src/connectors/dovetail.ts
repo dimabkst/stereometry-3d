@@ -297,6 +297,8 @@ function wallsOf(
       return (['upper', 'lower'] as const).flatMap((part) => plateInterfaceWalls(section.interfaces[part], part, dimensions));
     case 'cylinder-plate':
       return (['upper', 'lower'] as const).flatMap((part) => plateInterfaceWalls(section.interfaces[part], part, dimensions));
+    case 'box-plate':
+      return (['upper', 'lower'] as const).flatMap((part) => plateInterfaceWalls(section.interfaces[part], part, dimensions));
   }
 }
 
@@ -306,7 +308,13 @@ function wallsOf(
  * tongue's root lies in the plate, which is solid across its whole thickness, so no part keeps material under it.
  */
 function plateInterfaceWalls(
-  section: ConeParallelSection | ConeVerticalSection | ConeObliqueSection | BallHorizontalSection | CylinderFaceSection,
+  section:
+    | ConeParallelSection
+    | ConeVerticalSection
+    | ConeObliqueSection
+    | BallHorizontalSection
+    | CylinderFaceSection
+    | BoxSection,
   part: 'lower' | 'upper',
   dimensions: DovetailDimensions,
 ): DovetailIssue[] {
@@ -547,7 +555,7 @@ export const isHorizontalCut = (section: SolidSection): boolean => {
     type === 'parallel-to-bases' ||
     type === 'cone-parallel' ||
     type === 'ball-horizontal' ||
-    (section.type === 'box-section' && Math.abs(section.frame.n[2]) > 1 - 1e-9)
+    ((section.type === 'box-section' || section.type === 'box-plate') && Math.abs(section.frame.n[2]) > 1 - 1e-9)
   );
 };
 

@@ -338,3 +338,67 @@ describe('the base centres O and O₁ are the cylinder’s own points (the ball�
     expect(namedPoints(state).at(-1)?.detail).toBe('середина OO₁');
   });
 });
+
+describe('a generatrix through a point of either base', () => {
+  for (const [name, solid, axisVector] of [
+    ['right', RIGHT, [0, 0, 2] as Vec],
+    ['oblique', OBLIQUE, V],
+  ] as const) {
+    it(`${name}: through a point of the upper circle, its lower end one OO₁ below it, named without ₁; the same as through that`, () => {
+      const upper = rim(started(solid), 60, 'upper');
+      let state = addHelper(upper.state, { kind: 'generator', through: upper.id });
+      expect(state.notice).toBeUndefined();
+      const generator = last(state);
+      const points = namedPoints(state);
+      const top = points.find((entry) => entry.id === upper.id)?.at as Vec;
+      const end = points.find((entry) => entry.id === generator);
+      // The lower end lies on the lower circle at the same φ, one axis vector below: parallel to OO₁ in an oblique cylinder too.
+      const bottom = end?.at as Vec;
+      expect(bottom[2]).toBeCloseTo(0, 12);
+      expect(Math.hypot(bottom[0], bottom[1])).toBeCloseTo(1, 12);
+      expect(Math.atan2(bottom[1], bottom[0])).toBeCloseTo(Math.PI / 3, 12);
+      expect(Math.hypot(...minus(minus(top, bottom), axisVector))).toBeLessThan(1e-12);
+      const upperName = points.find((entry) => entry.id === upper.id)?.name as string;
+      expect(end?.name).not.toBe(upperName);
+      if (upperName.endsWith('₁')) expect(end?.name).toBe(upperName.slice(0, -1));
+      expect(end?.detail).toContain('кінець твірної');
+      // Through its lower end, the same generatrix: chosen again, not made twice.
+      state = addHelper(state, { kind: 'generator', through: generator });
+      expect(state.helpers.filter((helper) => helper.kind === 'generator')).toHaveLength(1);
+      expect(state.selected).toEqual(helperElement(generator));
+      // A plane containing it holds both ends and runs along the axis.
+      const pose = solved(
+        withConditions(state, [
+          ['contains', helperElement(generator)],
+          ['parallel', axis],
+        ]),
+      ).pose;
+      for (const at of [top, bottom]) expect(dot(pose.normal, at) - pose.offset).toBeCloseTo(0, 12);
+      expect(dot(pose.normal, axisVector)).toBeCloseTo(0, 12);
+    });
+  }
+
+  it('two sections through a generatrix made from an upper point start at its lower end', () => {
+    let state = started(OBLIQUE);
+    const ids: string[] = [];
+    for (const [azimuth, base] of [
+      [0, 'upper'],
+      [120, 'lower'],
+      [240, 'lower'],
+    ] as const) {
+      const made = rim(state, azimuth, base);
+      state = made.state;
+      ids.push(made.id);
+    }
+    state = addHelper(state, { kind: 'generator', through: ids[0] as string });
+    state = withConditions(state, [
+      ['contains', helperElement(last(state))],
+      ['through', point(ids[1] as string)],
+    ]);
+    state = updateActive(addLinkedSection(state), (view) => addCondition(view, 'through', point(ids[2] as string)));
+    const construction = linkedConstructionOf(state);
+    expect(construction?.problem).toBeUndefined();
+    expect(construction?.start[2]).toBeCloseTo(0, 12);
+    expect(construction?.start[0]).toBeCloseTo(1, 12);
+  });
+});

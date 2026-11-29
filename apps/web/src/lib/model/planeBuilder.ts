@@ -23,6 +23,7 @@ import {
   pointShare as enginePointShare,
   statusOf as engineStatusOf,
   firstEdgeOf,
+  generatrixThrough,
   type HelperDraft,
   type HelperGeometry,
   helperPointIds,
@@ -625,7 +626,7 @@ export function helperProblemText(state: Elements, problem: HelperProblem): stri
     case 'generator-point':
       return problem.cone
         ? 'Оберіть точку кола основи: твірна SA іде від неї до вершини S.'
-        : 'Оберіть точку кола нижньої основи: твірна AA₁ іде від неї до верхньої основи.';
+        : 'Оберіть точку кола однієї з основ: твірна AA₁ іде через неї паралельно осі OO₁.';
     case 'diameter-through':
       return 'Діаметр основи будують через точку її кола.';
     case 'diameter-point':
@@ -1003,9 +1004,21 @@ export function addHelper(state: BuilderState, draft: HelperDraft): BuilderState
     helper = { id, kind: 'midline', face: draft.face, side: draft.side, ends: [first, nextPointName(state, [first])] };
   } else if (draft.kind === 'rim') helper = { id, kind: 'rim', name: rimName(state), base: draft.base, azimuth: draft.azimuth };
   else if (draft.kind === 'generator') {
-    // A cone's generatrix ends at its apex S; a cylinder's A₁ for A, as school notation pairs a generatrix's ends.
-    const paired = `${nameOf(draft.through)}₁`;
-    const end = state.solid.cone !== undefined ? 'S' : usedNames(state).has(paired) ? `${rimName(state)}₁` : paired;
+    // A cone's generatrix ends at its apex S; a cylinder's A₁ for A, as school notation pairs a generatrix's ends, and A for A₁
+    // when it is made through a point of the upper circle.
+    const through = known.find((entry) => entry.id === draft.through);
+    const line = through?.at === undefined ? undefined : generatrixThrough(state.solid, through.at);
+    const fromUpper = line !== undefined && through?.at !== undefined && line.upper === through.at;
+    const name = nameOf(draft.through);
+    const paired = fromUpper ? (name.endsWith('₁') ? name.slice(0, -1) : '') : `${name}₁`;
+    const end =
+      state.solid.cone !== undefined
+        ? 'S'
+        : paired !== '' && !usedNames(state).has(paired)
+          ? paired
+          : fromUpper
+            ? rimName(state)
+            : `${rimName(state)}₁`;
     helper = { id, kind: 'generator', through: draft.through, end };
   } else if (draft.kind === 'chord') helper = { id, kind: 'chord', ends: draft.ends };
   else if (draft.kind === 'diameter') {

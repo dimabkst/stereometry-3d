@@ -16,6 +16,7 @@ import {
   previewViewport,
   selectSolid,
   shapeSelect,
+  shown,
   startBuilder,
   vertexOnScreen,
 } from './helpers.ts';
@@ -43,7 +44,7 @@ async function start(page: Page, shape = 'Куб'): Promise<void> {
 
 /** A diagonal drawn by «Діагональ» and two vertices clicked on the model. */
 async function drawDiagonal(page: Page, first: string, second: string): Promise<void> {
-  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
   await click(page, await vertexOnScreen(page, first));
   await click(page, await vertexOnScreen(page, second));
 }
@@ -80,11 +81,11 @@ test('cube: a diagonal clicked, two opposite vertices of either base, and the na
   file = await builderExport(page);
   expectOnPlane(file.plane, { A: v.A as Vec3, C: v.C as Vec3 });
   // A, then B beside it: refused as an edge, A kept; then C completes it.
-  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
   await click(page, await vertexOnScreen(page, 'A'));
   await click(page, await vertexOnScreen(page, 'B'));
-  await expect(page.getByText('AB — ребро куба, а не діагональ.')).toBeVisible();
-  await expect(page.getByText(/перша —\s+A\./)).toBeVisible();
+  await expect(page.getByText('AB — ребро куба, а не діагональ.').first()).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
   await click(page, await vertexOnScreen(page, 'C'));
   await expect(list(page)).toHaveValue('s:A-C');
   expect(await cameraTarget(page)).toEqual(target);
@@ -124,7 +125,7 @@ test('an oblique parallelepiped: a second plane parallel to the first, kept when
   await start(page, 'Паралелепіпед');
   await builderCondition(page, 's:A-C', 'Містить відрізок');
   await builderCondition(page, 's:A-A1', 'Паралельна до нього');
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
   const two = await builderExport(page);
   expect(two.names).toContain('parallelepiped-middle-part');
   const second = two.section.secondPositionPercent;
@@ -133,7 +134,7 @@ test('an oblique parallelepiped: a second plane parallel to the first, kept when
   await page.getByRole('button', { name: 'Видалити умову «Містить діагональ основи AC»' }).click();
   await drawDiagonal(page, 'B', 'D');
   await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   const turned = await builderExport(page);
   expect(turned.section.secondPositionPercent).toBe(second);
   expect(turned.names).toContain('parallelepiped-middle-part');
@@ -157,7 +158,7 @@ test.describe('on a phone', () => {
   test('two opposite vertices tapped choose the diagonal', async ({ page }) => {
     const errors = collectErrors(page);
     await start(page);
-    await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
     const [b, d] = [await vertexOnScreen(page, 'B1'), await vertexOnScreen(page, 'D1')];
     await page.touchscreen.tap(b.x, b.y);
     await page.touchscreen.tap(d.x, d.y);

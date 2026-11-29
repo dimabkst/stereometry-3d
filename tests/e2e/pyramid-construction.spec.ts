@@ -10,10 +10,12 @@ import {
   builderHelper,
   clearBuilderConditions,
   collectErrors,
+  figureField,
   openAllSections,
   openSection,
   previewViewport,
   shapeSelect,
+  shown,
   startBuilder,
 } from './helpers.ts';
 
@@ -134,11 +136,11 @@ test('a tetrahedron: parallel to ABC at 1 : 1 to S, an eighth at the apex; AB an
   await click(page, await onEdge(page, 'A-B'));
   await expect(elementList(page, 'tetrahedron')).toHaveValue('s:A-B');
   await relation(page, 'Містить відрізок');
-  await page.getByRole('button', { name: 'Точка на ребрі', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Точка на ребрі', exact: true }))).click();
   await click(page, await onEdge(page, 'C-S', 0.4));
   // The edge tapped runs from C, as its name CS has it.
   await expect(page.locator('#tetrahedron-builder-point-edge')).toHaveValue('S-C');
-  await expect(page.getByText('Відлік від C до S')).toBeVisible();
+  await expect(page.getByText('Відлік від C до S').first()).toBeVisible();
   await page.getByRole('button', { name: 'Додати точку' }).click();
   await relation(page, 'Площина проходить через точку');
   await expect(page.locator('[data-condition]').last()).toContainText('середина CS');
@@ -181,7 +183,7 @@ test('an oblique pyramid: SA clicked with M on BC at 1 : 2; SB with the height t
   await page.getByRole('button', { name: 'Зберегти точку' }).click();
   // Through SB and the height SH: the foot drawn where the apex projects.
   await clearBuilderConditions(page);
-  await page.getByRole('button', { name: 'Висота піраміди', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Висота піраміди', exact: true }))).click();
   await expect(page.locator('svg.overlay line[data-line^="helper:"]')).toHaveCount(1);
   await relation(page, 'Містить відрізок');
   await click(page, await onEdge(page, 'B-S'));
@@ -234,19 +236,19 @@ test('a tetrahedron cut by AB and the midpoint of CS takes dowels; a plane throu
   await builderEdgePoint(page, 'S-C', 'C');
   await relation(page, 'Площина проходить через точку');
   await openSection(page, 'Кріплення');
-  await page.getByLabel('Тип кріплення', { exact: true }).selectOption({ label: 'Знімні штифти' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Знімні штифти' });
   await expect(partsButton(page)).toBeEnabled({ timeout: 30_000 });
   const [file] = await Promise.all([page.waitForEvent('download'), partsButton(page).click()]);
   const { model } = readThreeMf(new Uint8Array(await readFile(await file.path())));
   expect(model.objects.map(({ name }) => name)).toEqual(expect.arrayContaining(['tetrahedron-dowel-1']));
   for (const { mesh } of model.objects) expect(findMeshDefects(mesh)).toEqual([]);
-  await page.getByLabel('Тип кріплення', { exact: true }).selectOption({ label: 'Без кріплення' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Без кріплення' });
   // Through the apex and the median from C, then a second plane parallel to it, which does not pass through S.
   await clearBuilderConditions(page);
   await builderHelper(page, 'Медіана', 'ABC', 'C');
   await relation(page, 'Містить відрізок');
   await builderCondition(page, 'v:S', 'Площина проходить через точку');
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
   const two = await download(page);
   expect(two.section).toMatchObject({ type: 'inclined', secondPositionPercent: expect.any(Number) });
   expect(two.volumes).toHaveLength(3);
@@ -271,12 +273,13 @@ test('a leaning hexagonal pyramid: AC by two clicks with S cuts off a sixth, AD 
   await pyramidBuilder(page, 'Правильний шестикутник', '0,2');
   expect(await page.locator('#pyramid-builder-element-list optgroup[label="Діагоналі основ"] option').count()).toBe(9);
   // S with C: SC is a lateral edge, refused with the reason; then C and A.
-  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
   await click(page, await onEdge(page, 'C-S', 1));
   await click(page, await onEdge(page, 'C-S', 0));
-  await expect(page.getByText('CS — ребро піраміди, а не діагональ.')).toBeVisible();
-  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
-  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+  await expect(page.getByText('CS — ребро піраміди, а не діагональ.').first()).toBeVisible();
+  // Started anew: the editor cancelled and opened again, the first vertex dropped.
+  await page.getByRole('button', { name: 'Скасувати', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
   await click(page, await onEdge(page, 'C-D', 0));
   await click(page, await onEdge(page, 'A-B', 0));
   await expect(elementList(page, 'pyramid')).toHaveValue('s:A-C');
@@ -290,7 +293,7 @@ test('a leaning hexagonal pyramid: AC by two clicks with S cuts off a sixth, AD 
   const long = await downloadWithPlane(page);
   expect(share(long.volumes)).toBeCloseTo(1 / 2, 3);
   // A second plane, parallel and displaced, not through S: three parts.
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
   const two = await download(page);
   expect(two.section).toMatchObject({ type: 'inclined', secondPositionPercent: expect.any(Number) });
   expect(two.volumes).toHaveLength(3);
@@ -321,7 +324,7 @@ test('a square pyramid: parallel to SAB halfway to CD; SA with M at C the diagon
   await relation(page, 'Площина проходить через точку');
   const diagonal = await downloadWithPlane(page);
   diagonal.expectOn({ S: v.S as Point, A: v.A as Point, C: v.C as Point });
-  await page.locator('li[data-point]').getByRole('button', { name: 'Змінити' }).click();
+  await (await shown(page, page.locator('li[data-point]'))).getByRole('button', { name: 'Змінити' }).click();
   await page.locator('#pyramid-builder-ratio-first').fill('0');
   await page.locator('#pyramid-builder-ratio-second').fill('1');
   await page.getByRole('button', { name: 'Зберегти точку' }).click();
@@ -347,7 +350,7 @@ test('a pentagonal pyramid: perpendicular to the base diagonal AC by two clicks;
       .locator('optgroup')
       .evaluateAll((groups) => groups.map((group) => group.getAttribute('label'))),
   ).toEqual(['Вершини', 'Ребра', 'Діагоналі основ', 'Грані']);
-  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
   await click(page, await onEdge(page, 'A-B', 0));
   await click(page, await onEdge(page, 'C-D', 0));
   await expect(elementList(page, 'pyramid')).toHaveValue('s:A-C');
@@ -365,7 +368,7 @@ test.describe('on a phone', () => {
   test('a square pyramid’s diagonal BD by two taps, with the apex its diagonal section', async ({ page }) => {
     const errors = collectErrors(page);
     await pyramidBuilder(page, 'Квадрат');
-    await page.getByRole('button', { name: 'Діагональ', exact: true }).tap();
+    await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).tap();
     const [b, d] = [await onEdge(page, 'B-C', 0), await onEdge(page, 'A-D', 1)];
     await page.touchscreen.tap(b.x, b.y);
     await page.touchscreen.tap(d.x, d.y);

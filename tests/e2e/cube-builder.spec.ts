@@ -13,7 +13,15 @@ import { boxPlane, boxSection, boxVertices } from '../../packages/engine/src/con
 import { MODEL_SETTINGS_PATH } from '../../packages/engine/src/export/model-settings.ts';
 import { readThreeMf, readThreeMfPart } from '../../packages/engine/src/export/three-mf.test-helper.ts';
 import { findMeshDefects, meshVolume } from '../../packages/engine/src/mesh.ts';
-import { collectErrors, hasNoHorizontalOverflow, modelViewer, openSection, previewViewport } from './helpers.ts';
+import {
+  collectErrors,
+  figureField,
+  hasNoHorizontalOverflow,
+  modelViewer,
+  openSection,
+  previewViewport,
+  shown,
+} from './helpers.ts';
 
 type Vec3 = readonly [number, number, number];
 const TOLERANCE_MM = 1e-6;
@@ -28,7 +36,7 @@ async function start(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Додати переріз' }).click();
 }
 
-const status = (page: Page) => page.locator('#cube-builder-status');
+const status = (page: Page) => shown(page, page.locator('#cube-builder-status'));
 
 async function condition(page: Page, key: string, relation: string): Promise<void> {
   await page.locator('#cube-builder-element-list').selectOption(key);
@@ -37,7 +45,7 @@ async function condition(page: Page, key: string, relation: string): Promise<voi
 
 /** A point of an edge, oriented from its first vertex, at the midpoint or at a ratio; returns nothing, it is selected after. */
 async function edgePoint(page: Page, edge: string, ratio?: readonly [string, string], swap = false): Promise<void> {
-  await page.getByRole('button', { name: 'Точка на ребрі' }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Точка на ребрі' }))).click();
   await page.locator('#cube-builder-point-edge').selectOption(edge);
   if (swap) await page.getByRole('button', { name: 'Поміняти кінці' }).click();
   if (ratio !== undefined) {
@@ -128,17 +136,17 @@ test.describe('cube section builder', () => {
     const errors = collectErrors(page);
     await start(page);
     // The initial plane is a pose, not a condition: none listed, the plane free.
-    await expect(page.getByText('Умов ще немає')).toBeVisible();
-    await expect(status(page)).toContainText('ще не визначена');
+    await expect(page.getByText('Умов ще немає').first()).toBeVisible();
+    await expect(await status(page)).toContainText('ще не визначена');
     await condition(page, 'f:ABCD', 'Паралельна грані');
-    await expect(status(page)).toContainText('лишається зсув');
+    await expect(await status(page)).toContainText('лишається зсув');
     await edgePoint(page, 'A-A1', ['1', '2']);
     await page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
     await expect(page.locator('[data-condition]')).toHaveText([
       /Паралельна грані ABCD/,
       /Через точку P: AP : PA₁ = 1 : 2|Через точку M: AM : MA₁ = 1 : 2/,
     ]);
-    await expect(status(page)).toContainText('однозначно');
+    await expect(await status(page)).toContainText('однозначно');
     const { plane, v, volumes, edge } = await exported(page);
     expectOn(plane, { M: along(v.A as Vec3, v.A1 as Vec3, 1, 2), 'B + a/3': along(v.B as Vec3, v.B1 as Vec3, 1, 2) });
     expect(volumes.map((volume) => volume / edge ** 3).sort()).toEqual([expect.closeTo(1 / 3, 3), expect.closeTo(2 / 3, 3)]);
@@ -149,11 +157,11 @@ test.describe('cube section builder', () => {
     const errors = collectErrors(page);
     await start(page);
     for (const key of ['v:A', 'v:C', 'v:A1']) await condition(page, key, 'Площина проходить через точку');
-    await expect(status(page)).toContainText('однозначно');
+    await expect(await status(page)).toContainText('однозначно');
     const first = await exported(page);
     expectOn(first.plane, { A: first.v.A as Vec3, C: first.v.C as Vec3, A1: first.v.A1 as Vec3, C1: first.v.C1 as Vec3 });
     // Again by taps on the model, in the reverse order; a tap chooses, it does not move the camera.
-    await page.getByRole('button', { name: 'Прибрати переріз' }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Прибрати переріз' }))).click();
     await page.getByRole('button', { name: 'Додати переріз' }).click();
     const before = await orbit(page);
     for (const vertex of ['A1', 'C', 'A']) {
@@ -176,7 +184,7 @@ test.describe('cube section builder', () => {
     const errors = collectErrors(page);
     await start(page);
     await condition(page, 's:A-B', 'Містить відрізок');
-    await expect(status(page)).toContainText('обертання навколо прямої AB');
+    await expect(await status(page)).toContainText('обертання навколо прямої AB');
     await edgePoint(page, 'C-C1');
     await page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
     const { plane, v } = await exported(page);
@@ -196,7 +204,7 @@ test.describe('cube section builder', () => {
     await start(page);
     await condition(page, 's:A-C', 'Містить відрізок');
     await condition(page, 'f:ABCD', 'Під кутом до грані');
-    await expect(status(page)).toContainText('2 різні площини');
+    await expect(await status(page)).toContainText('2 різні площини');
     const normals: Vec3[] = [];
     for (const index of [1, 2]) {
       await page.getByRole('radio', { name: new RegExp(`^Положення ${index}:`) }).check();
@@ -215,13 +223,13 @@ test.describe('cube section builder', () => {
     // Through AB at 30°: one plane leans out of the cube; choosing it blocks the parts, choosing the other one restores them.
     const removals = page.getByRole('button', { name: /^Видалити умову/ });
     while ((await removals.count()) > 0) await removals.first().click();
-    await expect(page.getByText('Умов ще немає')).toBeVisible();
+    await expect(page.getByText('Умов ще немає').first()).toBeVisible();
     await condition(page, 's:A-B', 'Містить відрізок');
     await condition(page, 'f:ABCD', 'Під кутом до грані');
     await angle.fill('30');
     const outside = page.getByRole('radio', { name: /не розтинає куб/ });
     await outside.check();
-    await expect(status(page)).toContainText('не розтинає');
+    await expect(await status(page)).toContainText('не розтинає');
     await expect(page.getByRole('button', { name: /^Завантажити частини|^Завантажити 3MF/ })).toBeDisabled();
     await page.getByRole('radio', { name: /^Положення \d: [^—]*$/ }).check();
     const recovered = await exported(page);
@@ -237,16 +245,16 @@ test.describe('cube section builder', () => {
     await edgePoint(page, 'A-B', ['1', '2']);
     await edgePoint(page, 'D-A', ['1', '3'], true);
     await edgePoint(page, 'A-A1', ['2', '1']);
-    await expect(page.locator('li[data-point]')).toHaveText([
-      /M — AM : MB = 1 : 2/,
-      /N — AN : ND = 1 : 3/,
-      /P — AP : PA₁ = 2 : 1/,
+    await expect(await shown(page, page.locator('li[data-point]'))).toHaveText([
+      /M на AB · AM : MB = 1 : 2/,
+      /N на AD · AN : ND = 1 : 3/,
+      /P на AA₁ · AP : PA₁ = 2 : 1/,
     ]);
     for (const label of ['Точка M (AM : MB = 1 : 2)', 'Точка N (AN : ND = 1 : 3)', 'Точка P (AP : PA₁ = 2 : 1)']) {
       await page.locator('#cube-builder-element-list').selectOption({ label });
       await page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
     }
-    await expect(status(page)).toContainText('однозначно');
+    await expect(await status(page)).toContainText('однозначно');
     const { plane, v, edge } = await exported(page);
     const [M, N, P] = [
       along(v.A as Vec3, v.B as Vec3, 1, 2),
@@ -303,7 +311,7 @@ test.describe('cube section builder', () => {
     const errors = collectErrors(page);
     await start(page);
     for (const key of ['v:A', 'v:C', 'v:A1']) await condition(page, key, 'Площина проходить через точку');
-    await page.getByRole('button', { name: 'Додати паралельний переріз' }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз' }))).click();
     await page.getByLabel('Другий переріз: положення', { exact: true }).fill('25');
     const { section, v, plane, volumes, edge, settings } = await exported(page);
     expect(volumes).toHaveLength(3);
@@ -327,19 +335,19 @@ test.describe('cube section builder', () => {
     await start(page);
     await condition(page, 's:A-B', 'Містить відрізок');
     await condition(page, 'v:A', 'Площина проходить через точку');
-    await expect(status(page)).toContainText('обертання навколо прямої');
+    await expect(await status(page)).toContainText('обертання навколо прямої');
     await condition(page, 'v:A', 'Площина проходить через точку');
-    await expect(page.getByText('Таку умову вже додано.')).toBeVisible();
+    await expect(page.getByText('Таку умову вже додано.').first()).toBeVisible();
     await condition(page, 'f:ABCD', 'Паралельна грані');
     // AB in ABCD's plane: the plane holds the face.
-    await expect(status(page)).toContainText('збігається з гранню ABCD');
+    await expect(await status(page)).toContainText('збігається з гранню ABCD');
     await condition(page, 's:A-B', 'Перпендикулярна до нього');
-    await expect(status(page)).toContainText('несумісні');
+    await expect(await status(page)).toContainText('несумісні');
     await expect(page.locator('[data-condition].conflicting')).not.toHaveCount(0);
     await expect(page.getByRole('button', { name: /^Завантажити/ })).toBeDisabled();
     await page.getByRole('button', { name: 'Видалити умову «Паралельна грані ABCD»' }).click();
     await page.getByRole('button', { name: 'Видалити умову «Перпендикулярна до прямої AB»' }).click();
-    await expect(status(page)).toContainText('обертання навколо прямої');
+    await expect(await status(page)).toContainText('обертання навколо прямої');
     const { plane, v } = await exported(page);
     expectOn(plane, { A: v.A as Vec3, B: v.B as Vec3 });
     expect(errors).toEqual([]);
@@ -360,7 +368,7 @@ test.describe('cube section builder', () => {
     // A value outside its range is kept as typed, with its error; the plane stays.
     await page.getByLabel('Кут до площини основи', { exact: true }).fill('95');
     await expect(page.getByLabel('Кут до площини основи', { exact: true })).toHaveValue('95');
-    await expect(page.getByText('Допустимі значення — від 0 до 90.')).toBeVisible();
+    await expect(page.getByText('Допустимі значення — від 0 до 90.').first()).toBeVisible();
     await page.getByLabel('Кут до площини основи', { exact: true }).fill('30');
     // Dragging the move handle changes the position, not the camera.
     const before = await orbit(page);
@@ -375,7 +383,7 @@ test.describe('cube section builder', () => {
     // Through a point the position is the point's: locked and said why; turning about the point keeps it.
     await condition(page, 'v:C1', 'Площина проходить через точку');
     await expect(page.getByLabel('Положення', { exact: true })).toBeDisabled();
-    await expect(page.getByText('Положення визначають точки')).toBeVisible();
+    await expect(page.getByText('Положення визначають точки').first()).toBeVisible();
     await expect(page.locator('[data-handle="move"]')).toHaveCount(0);
     const tilt = page.locator('[data-handle="tilt"]');
     const tiltBox = (await tilt.boundingBox()) as { x: number; y: number; width: number; height: number };
@@ -396,7 +404,7 @@ test.describe('cube section builder', () => {
     const centre = corners.reduce((sum, at) => ({ x: sum.x + at.x / 4, y: sum.y + at.y / 4 }), { x: 0, y: 0 });
     await page.mouse.click(centre.x, centre.y);
     await expect(page.locator('#cube-builder-element-list')).toHaveValue('f:A1B1C1D1');
-    await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
     for (const vertex of ['B', 'D1']) {
       const at = await vertexOnScreen(page, vertex);
       await page.mouse.click(at.x, at.y);
@@ -407,19 +415,19 @@ test.describe('cube section builder', () => {
     // A point at B₁B 1 : 3, edited: its edge's orientation and its ratio come back as entered.
     await edgePoint(page, 'B-B1', ['1', '3'], true);
     await page.getByRole('button', { name: 'Змінити', exact: true }).click();
-    await expect(page.getByText('Відлік від B₁ до B')).toBeVisible();
+    await expect(page.getByText('Відлік від B₁ до B').first()).toBeVisible();
     await expect(page.locator('#cube-builder-ratio-first')).toHaveValue('1');
     await expect(page.locator('#cube-builder-ratio-second')).toHaveValue('3');
     await page.locator('#cube-builder-ratio-second').fill('2');
     await page.getByRole('button', { name: 'Зберегти точку' }).click();
-    await expect(page.locator('li[data-point]')).toHaveText([/M — B₁M : MB = 1 : 2/]);
+    await expect(await shown(page, page.locator('li[data-point]'))).toHaveText([/M на B₁B · B₁M : MB = 1 : 2/]);
     await page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
     const { plane, v } = await exported(page);
     expectOn(plane, { M: along(v.B1 as Vec3, v.B as Vec3, 1, 2) });
     // The point is used: it is not removed with its condition left behind.
     await page.getByRole('button', { name: /^Видалити точку/ }).click();
-    await expect(page.getByText('Спершу видаліть умову')).toBeVisible();
-    await expect(page.locator('li[data-point]')).toHaveCount(1);
+    await expect(page.getByText('Спершу видаліть умову').first()).toBeVisible();
+    await expect(await shown(page, page.locator('li[data-point]'))).toHaveCount(1);
     expect(errors).toEqual([]);
   });
 
@@ -427,10 +435,10 @@ test.describe('cube section builder', () => {
     const errors = collectErrors(page);
     await start(page);
     for (const key of ['v:B', 'v:D', 'v:B1']) await condition(page, key, 'Площина проходить через точку');
-    await page.getByRole('button', { name: 'Готово', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
     const plain = await exported(page);
     await openSection(page, 'Кріплення');
-    await page.getByLabel('Тип кріплення', { exact: true }).selectOption({ label: 'Магнітні гнізда' });
+    await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Магнітні гнізда' });
     const pocketed = await exported(page);
     expect(pocketed.settings.connector).toBeDefined();
     expectOn(pocketed.plane, {
@@ -522,7 +530,7 @@ test.describe('cube section builder', () => {
     await start(page);
     // V01, V18: through AC and A₁, the plane AA₁C₁C; a second one at 25 % through the midpoints of two base edges at B or D.
     for (const key of ['v:A', 'v:C', 'v:A1']) await condition(page, key, 'Площина проходить через точку');
-    await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
     await page.getByLabel('Другий переріз: положення', { exact: true }).fill('25');
     let file = await exported(page);
     expect(file.volumes).toHaveLength(3);
@@ -537,14 +545,14 @@ test.describe('cube section builder', () => {
     const nearB = [along(v.A as Vec3, v.B as Vec3, 1, 1), along(v.C as Vec3, v.B as Vec3, 1, 1)];
     const nearD = [along(v.A as Vec3, v.D as Vec3, 1, 1), along(v.C as Vec3, v.D as Vec3, 1, 1)];
     expect(nearB.every(onSecond) || nearD.every(onSecond)).toBe(true);
-    await page.getByRole('button', { name: 'Прибрати другий переріз', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Прибрати другий переріз', exact: true }))).click();
     // AC at 90° to ABCD: one plane, through A, C, A₁, C₁.
     const removals = page.getByRole('button', { name: /^Видалити умову/ });
     while ((await removals.count()) > 0) await removals.first().click();
     await condition(page, 's:A-C', 'Містить відрізок');
     await condition(page, 'f:ABCD', 'Під кутом до грані');
     await page.locator('[id^="cube-builder-angle-"]').fill('90');
-    await expect(status(page)).toContainText('однозначно');
+    await expect(await status(page)).toContainText('однозначно');
     file = await exported(page);
     expectOn(file.plane, { A: v.A as Vec3, C: v.C as Vec3, A1: v.A1 as Vec3, C1: v.C1 as Vec3 });
     // AB at 90° to ABCD is the face ABB₁A₁ itself, said; at 30° to ABCD the cutting plane is at 60° to ABB₁A₁.
@@ -552,7 +560,7 @@ test.describe('cube section builder', () => {
     await condition(page, 's:A-B', 'Містить відрізок');
     await condition(page, 'f:ABCD', 'Під кутом до грані');
     await page.locator('[id^="cube-builder-angle-"]').fill('90');
-    await expect(status(page)).toContainText('збігається з гранню ABB₁A₁');
+    await expect(await status(page)).toContainText('збігається з гранню ABB₁A₁');
     await page.locator('[id^="cube-builder-angle-"]').fill('30');
     await page.getByRole('radio', { name: /^Положення \d: [^—]*$/ }).check();
     file = await exported(page);
@@ -579,12 +587,12 @@ test.describe('cube section builder', () => {
     await condition(page, 's:A-B', 'Містить відрізок');
     await edgePoint(page, 'B-B1', ['1', '1']);
     await page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
-    await expect(status(page)).toContainText('збігається з гранню ABB₁A₁');
+    await expect(await status(page)).toContainText('збігається з гранню ABB₁A₁');
     await expect(page.getByRole('button', { name: /^Завантажити частини|^Завантажити 3MF/ })).toBeDisabled();
-    await page.locator('li[data-point]').last().getByRole('button', { name: 'Змінити' }).click();
+    await (await shown(page, page.locator('li[data-point]'))).last().getByRole('button', { name: 'Змінити' }).click();
     await page.locator('#cube-builder-point-edge').selectOption('C-C1');
     await page.getByRole('button', { name: 'Зберегти точку' }).click();
-    await expect(status(page)).toContainText('однозначно');
+    await expect(await status(page)).toContainText('однозначно');
     file = await exported(page);
     expectOn(file.plane, { A: v.A as Vec3, B: v.B as Vec3, 'midpoint of CC₁': along(v.C as Vec3, v.C1 as Vec3, 1, 1) });
     // Parallel to ABCD at 5 %: a part too thin to print, said beside the builder, never over the model.
@@ -603,17 +611,24 @@ test.describe('cube section builder', () => {
     await start(page);
     await condition(page, 's:A-C', 'Містить відрізок');
     await condition(page, 'f:ABCD', 'Під кутом до грані');
-    await page.getByRole('button', { name: 'Точка на ребрі' }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Точка на ребрі' }))).click();
     await page.getByRole('radio', { name: 'За відношенням' }).check();
     expect(await hasNoHorizontalOverflow(page)).toBe(true);
+    // The editor in place of the overview: its last field, its own actions and the section's, each reachable.
     for (const control of [
-      page.getByRole('radio', { name: /^Положення 2:/ }),
       page.locator('#cube-builder-ratio-second'),
-      page.getByRole('button', { name: 'Прибрати переріз' }),
+      page.getByRole('button', { name: 'Додати точку' }),
+      await shown(page, page.getByRole('button', { name: 'Прибрати переріз' })),
     ]) {
       await control.scrollIntoViewIfNeeded();
       await expect(control).toBeInViewport();
     }
+    // Back in the overview, the plane's positions too.
+    await page.getByRole('button', { name: 'До перерізу' }).click();
+    expect(await hasNoHorizontalOverflow(page)).toBe(true);
+    const position = page.getByRole('radio', { name: /^Положення 2:/ });
+    await position.scrollIntoViewIfNeeded();
+    await expect(position).toBeInViewport();
     expect(errors).toEqual([]);
   });
 });

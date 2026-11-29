@@ -16,6 +16,7 @@ import {
   previewViewport,
   selectSolid,
   shapeSelect,
+  shown,
   startBuilder,
   vertexOnScreen,
 } from './helpers.ts';
@@ -37,7 +38,7 @@ const onPlane = (plane: { normal: readonly number[]; offset: number }, point: Ve
   Math.abs(dot(plane.normal, point) - plane.offset) < 1e-6;
 
 const partsButton = (page: Page) => page.getByRole('button', { name: /^Завантажити частини|^Завантажити 3MF/ });
-const status = (page: Page) => page.locator('[id$="-builder-status"]').first();
+const status = (page: Page) => shown(page, page.locator('[id$="-builder-status"]').first());
 const angle = (page: Page) => page.locator('[data-condition]').last().getByRole('textbox', { name: 'Кут між площинами, °' });
 const position = (page: Page, index: number) => page.getByRole('radio', { name: new RegExp(`^Положення ${index}:`) });
 
@@ -107,7 +108,7 @@ test('cube A–B: AC at 45° to ABCD has two planes, the other one chosen explic
   const errors = collectErrors(page);
   await start(page);
   await segmentAtAngle(page, 's:A-C', 'f:ABCD', '45');
-  await expect(status(page)).toContainText('2 різні площини');
+  await expect(await status(page)).toContainText('2 різні площини');
   const first = await builderExport(page);
   const base = faceNormal(first.v, ['A', 'B', 'C']);
   expect(angleTo(first.plane.normal, base)).toBeCloseTo(45, 9);
@@ -125,7 +126,7 @@ test('cube A–B: AC at 45° to ABCD has two planes, the other one chosen explic
   for (const name of ['A', 'C', 'A1', 'C1']) expect(onPlane(upright.plane, upright.v[name] as Vec3)).toBe(true);
   // The way back to 45° keeps the plane nearest the one shown: one of the two, as positions again.
   await angle(page).fill('45');
-  await expect(status(page)).toContainText('2 різні площини');
+  await expect(await status(page)).toContainText('2 різні площини');
   expect(angleTo((await builderExport(page)).plane.normal, base)).toBeCloseTo(45, 9);
   expect(errors).toEqual([]);
 });
@@ -161,8 +162,9 @@ test('cube C–D: AB at 30° to ABCD is at 60° to ABB₁A₁, clicked on the mo
   // D: 90° to ABCD is the face ABB₁A₁ itself: said, nothing to download, the angle kept as typed.
   await clearBuilderConditions(page);
   await segmentAtAngle(page, 's:A-B', 'f:ABCD', '90');
-  await expect(status(page)).toContainText('збігається з гранню ABB₁A₁');
-  await expect(page.getByText('Модель не оновлено')).toHaveCount(0);
+  await expect(await status(page)).toContainText('збігається з гранню ABB₁A₁');
+  // Said beside the builder and among the problems, never as a message over the model.
+  await expect(page.locator('.viewport-status')).toHaveCount(0);
   await expect(partsButton(page)).toBeDisabled();
   expect(await outline(page)).toBeNull();
   await expect(angle(page)).toHaveValue('90');
@@ -182,7 +184,7 @@ test('E: AB₁ and the midpoint of DD₁, then the point’s condition taken awa
   const pointed = await builderExport(page);
   const angleToFront = angleTo(pointed.plane.normal, faceNormal(pointed.v, ['A', 'B', 'B1']));
   await page.getByRole('button', { name: /^Видалити умову «Через точку M/ }).click();
-  await expect(status(page)).toContainText('обертання навколо прямої AB₁');
+  await expect(await status(page)).toContainText('обертання навколо прямої AB₁');
   await expectLoaded(page);
   expectSameOutline(await outline(page), through);
   // The same plane as an angle to ABB₁A₁, typed from the one measured: among its positions, the one through M again.
@@ -201,7 +203,7 @@ test('a segment picked from either end, quick steps of the angle, and the other 
   for (const shape of ['Прямокутний паралелепіпед', 'Паралелепіпед']) {
     await start(page, shape);
     // C₁ first, then B: the diagonal BC₁, as by name.
-    await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+    await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
     await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'C1')) as [number, number]));
     await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'B')) as [number, number]));
     await expect(page.locator('[id$="-builder-element-list"]')).toHaveValue('s:B-C1');

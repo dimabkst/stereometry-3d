@@ -11,16 +11,20 @@ import {
   clearBuilderConditions,
   collectErrors,
   expectOnPlane,
+  figureField,
   openAllSections,
   openSection,
+  openSectionScreen,
   previewViewport,
+  prismHeight,
   selectSolid,
   shapeSelect,
+  shown,
   startBuilder,
 } from './helpers.ts';
 
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 
 async function download(page: Page) {
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
@@ -45,7 +49,7 @@ test('a cube-shaped rectangular parallelepiped’s diagonal section, then a plan
   // The diagonal section: containing AC, parallel to the lateral edge AA₁.
   await builderCondition(page, 's:A-C', 'Містить відрізок');
   await builderCondition(page, 's:A-A1', 'Паралельна до нього');
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   const diagonal = await builderExport(page);
   expect(diagonal.fileName).toBe('cuboid-inclined-section.3mf');
   expect(diagonal.names).toEqual(['cuboid-part-1', 'cuboid-part-2']);
@@ -64,7 +68,7 @@ test('a cube-shaped rectangular parallelepiped’s diagonal section, then a plan
   const edge = await builderExport(page);
   expectOnPlane(edge.plane, { A: v.A as Point, B: v.B as Point, 'midpoint of CC₁': midpoint(v.C as Point, v.C1 as Point) });
   // Every point of BB₁ gives the face ABB₁A₁ with AB: said, and nothing to download.
-  await page.locator('li[data-point]').getByRole('button', { name: 'Змінити' }).click();
+  await (await shown(page, page.locator('li[data-point]'))).getByRole('button', { name: 'Змінити' }).click();
   await page.locator('#cuboid-builder-point-edge').selectOption('B-B1');
   await page.getByRole('button', { name: 'Зберегти точку' }).click();
   await expect(page.locator('#cuboid-builder-status')).toContainText('збігається з гранню ABB₁A₁');
@@ -87,10 +91,10 @@ test('a parallelepiped cut by two parallel planes into three parts, with magnets
   await builderCondition(page, 'f:ABCD', 'Паралельна грані');
   await builderEdgePoint(page, 'A-A1', 'A', ['3', '7']);
   await page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
-  await entry(page, 'Другий переріз: положення').fill('60');
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
+  await (await entry(page, 'Другий переріз: положення')).fill('60');
   await openSection(page, 'Кріплення');
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Магнітні гнізда' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Магнітні гнізда' });
   const three = await builderExport(page);
   expect(three.names.slice(0, 3)).toEqual([
     'parallelepiped-lower-part',
@@ -101,10 +105,10 @@ test('a parallelepiped cut by two parallel planes into three parts, with magnets
   expectOnPlane(three.plane, { M: along(v.A as Point, v.A1 as Point, 0.3), K: along(v.C as Point, v.C1 as Point, 0.3) });
   expectOnPlane(three.second, { 'AL : LA₁ = 3 : 2': along(v.A as Point, v.A1 as Point, 0.6) });
   // Too close: the second position is refused at the print's scale, said beside the builder.
-  await entry(page, 'Другий переріз: положення').fill('33');
+  await (await entry(page, 'Другий переріз: положення')).fill('33');
   await expect(page.locator('#parallelepiped-builder-limit')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Завантажити частини|^Завантажити 3MF/ })).toBeDisabled();
-  await page.getByRole('button', { name: 'Прибрати другий переріз', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Прибрати другий переріз', exact: true }))).click();
   const two = await builderExport(page);
   expect(two.names.slice(0, 2)).toEqual(['parallelepiped-lower-part', 'parallelepiped-upper-part']);
   expect(errors).toEqual([]);
@@ -118,9 +122,9 @@ test('a triangle cut off a corner, perpendicular to a body diagonal', async ({ p
   await startBuilder(page);
   await builderCondition(page, 's:A-C1', 'Перпендикулярна до нього');
   // The segment gives the direction only: the angles are locked, the position is free.
-  await expect(entry(page, 'Кут до площини основи')).toBeDisabled();
+  await expect(await entry(page, 'Кут до площини основи')).toBeDisabled();
   // Below B's level along AC₁ (1 / 7,25 of the extent for 1 × 1,5 × 2): only A is cut off, a triangle.
-  await entry(page, 'Положення').fill('12');
+  await (await entry(page, 'Положення')).fill('12');
   const corner = await builderExport(page);
   const d = [0, 1, 2].map((i) => ((corner.v.C1 as Point)[i] as number) - ((corner.v.A as Point)[i] as number));
   expect(Math.abs(dotOf(corner.plane.normal, d as unknown as Point)) / Math.hypot(...d)).toBeCloseTo(1, 9);
@@ -139,13 +143,13 @@ test('the section through the diagonal AC and the midpoint of B₁C₁ of a para
   await builderCondition(page, 's:A-C', 'Містить відрізок');
   await builderEdgePoint(page, 'B1-C1', 'B1');
   await page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   const smooth = await builderExport(page);
   const { v } = smooth;
   expectOnPlane(smooth.plane, { A: v.A as Point, C: v.C as Point, M: midpoint(v.B1 as Point, v.C1 as Point) });
   expect(smooth.names).toEqual(['parallelepiped-part-1', 'parallelepiped-part-2']);
   await openSection(page, 'Кріплення');
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Магнітні гнізда' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Магнітні гнізда' });
   const magnets = await builderExport(page);
   expect(magnets.names.slice(0, 2)).toEqual(['parallelepiped-part-1', 'parallelepiped-part-2']);
   // M at either end of B₁C₁: through B₁, then through C₁.
@@ -153,7 +157,7 @@ test('the section through the diagonal AC and the midpoint of B₁C₁ of a para
     ['0', '1', 'B1'],
     ['1', '0', 'C1'],
   ] as const) {
-    await page.locator('li[data-point]').getByRole('button', { name: 'Змінити' }).click();
+    await (await shown(page, page.locator('li[data-point]'))).getByRole('button', { name: 'Змінити' }).click();
     await page.getByRole('radio', { name: 'За відношенням' }).check();
     await page.locator('#parallelepiped-builder-ratio-first').fill(first);
     await page.locator('#parallelepiped-builder-ratio-second').fill(second);
@@ -296,26 +300,26 @@ test('vertex labels stay on their vertices: unequal edges, both views, the camer
   await page.goto('/');
   await shapeSelect(page).selectOption({ label: 'Прямокутний паралелепіпед' });
   await openAllSections(page);
-  await entry(page, 'Ширина AD').fill('0,25');
-  await entry(page, 'Висота AA₁').fill('3');
+  await (await entry(page, 'Ширина AD')).fill('0,25');
+  await (await entry(page, 'Висота AA₁')).fill('3');
   const shape = { kind: 'cuboid', widthRatio: 0.25, heightRatio: 3 } as const;
   await startBuilder(page);
   // Parallel to BCC₁B₁ at 3 : 7 towards DAA₁D₁: through the point of BA at BM : MA = 3 : 7.
   await builderCondition(page, 'f:BCC1B1', 'Паралельна грані');
   await builderEdgePoint(page, 'A-B', 'B', ['3', '7']);
   await page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   // Apart: no vertex lies on the plane, so each is named once, on the part that keeps it.
   const apart = await expectLabelsOnVertices(page, shape);
   expect(apart.map((label) => label.name).sort()).toEqual(['A', 'A₁', 'B', 'B₁', 'C', 'C₁', 'D', 'D₁']);
-  await page.getByLabel('Розсунути частини').uncheck();
+  await (await shown(page, page.getByLabel('Розсунути частини'))).uncheck();
   await expectLabelsOnVertices(page, shape);
   await orbit(page, '150deg 110deg auto');
   await expectLabelsOnVertices(page, shape);
   await page.setViewportSize({ width: 900, height: 700 });
   await expectLabelsOnVertices(page, shape);
   // The dimensions change: the labels go with the new vertices.
-  await entry(page, 'Висота AA₁').fill('1,5');
+  await (await entry(page, 'Висота AA₁')).fill('1,5');
   await expectLabelsOnVertices(page, { kind: 'cuboid', widthRatio: 0.25, heightRatio: 1.5 });
   expect(errors).toEqual([]);
 });
@@ -328,8 +332,8 @@ test('vertex labels on a parallelepiped leaning both ways, cut through four vert
   await shapeSelect(page).selectOption({ label: 'Паралелепіпед' });
   await openAllSections(page);
   await openSection(page, 'Нахил');
-  await entry(page, 'Зміщення X').fill('0,5');
-  await entry(page, 'Зміщення Y').fill('-0,4');
+  await (await entry(page, 'Зміщення X')).fill('0,5');
+  await (await entry(page, 'Зміщення Y')).fill('-0,4');
   const shape = {
     kind: 'parallelepiped',
     baseSideRatio: 1,
@@ -341,21 +345,21 @@ test('vertex labels on a parallelepiped leaning both ways, cut through four vert
   await startBuilder(page);
   await builderCondition(page, 's:A-C', 'Містить відрізок');
   await builderCondition(page, 's:A-A1', 'Паралельна до нього');
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   // Apart, A, C, A1 and C1 on the plane are each shown on both parts, under the same name; assembled, once.
   const apart = await expectLabelsOnVertices(page, shape);
   expect(apart.filter((label) => label.name === 'A').map((label) => label.parts)).toEqual([['part-1'], ['part-2']]);
-  await page.getByLabel('Розсунути частини').uncheck();
+  await (await shown(page, page.getByLabel('Розсунути частини'))).uncheck();
   const together = await expectLabelsOnVertices(page, shape);
   expect(together.map((label) => label.name)).toEqual(['A', 'B', 'C', 'D', 'A₁', 'B₁', 'C₁', 'D₁']);
   expect(together.find((label) => label.name === 'A')?.parts).toEqual(['part-1', 'part-2']);
-  await page.getByLabel('Розсунути частини').check();
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+  await (await shown(page, page.getByLabel('Розсунути частини'))).check();
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
   const three = await expectLabelsOnVertices(page, shape);
   expect(new Set(three.flatMap((label) => label.parts))).toEqual(new Set(['part-1', 'middle', 'part-2']));
   await orbit(page, '-60deg 40deg auto');
   await expectLabelsOnVertices(page, shape);
-  await entry(page, 'Висота').fill('1,6');
+  await (await entry(page, 'Висота')).fill('1,6');
   await expectLabelsOnVertices(page, { ...shape, heightRatio: 1.6 });
   expect(errors).toEqual([]);
 });
@@ -411,13 +415,13 @@ test('three parts of a cube-shaped rectangular parallelepiped by two diagonal pl
   await startBuilder(page);
   await builderCondition(page, 's:B-D', 'Містить відрізок');
   await builderCondition(page, 's:A-A1', 'Паралельна до нього');
-  await expect(entry(page, 'Положення')).toHaveValue('50');
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await expect(await entry(page, 'Положення')).toHaveValue('50');
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   // The planes x + y = const, the settled normal (1, 1, 0)/√2 in glTF axes (x, z, −y); the gap is 15 % of 80 mm.
   const normal = [Math.SQRT1_2, 0, -Math.SQRT1_2] as const;
   for (const second of ['70', '30']) {
-    await entry(page, 'Другий переріз: положення').fill(second);
+    await (await entry(page, 'Другий переріз: положення')).fill(second);
     await expectLabelsOnVertices(page, { kind: 'cuboid', widthRatio: 1, heightRatio: 1 });
     const spans = await partSpans(page, normal);
     const [first, middle, last] = [spans['part-1'], spans['middle-part'], spans['part-2']] as { min: number; max: number }[];
@@ -425,7 +429,7 @@ test('three parts of a cube-shaped rectangular parallelepiped by two diagonal pl
     expect((last?.min ?? 0) - (middle?.max ?? 0)).toBeCloseTo(12, 2);
   }
   // Assembled again: the parts meet at both planes.
-  await page.getByLabel('Розсунути частини').uncheck();
+  await (await shown(page, page.getByLabel('Розсунути частини'))).uncheck();
   await expectLabelsOnVertices(page, { kind: 'cuboid', widthRatio: 1, heightRatio: 1 });
   const together = await partSpans(page, normal);
   expect((together['middle-part']?.min ?? 0) - (together['part-1']?.max ?? 0)).toBeCloseTo(0, 2);
@@ -441,19 +445,19 @@ test('the real cube’s builder: three parts by two planes along BD, the labels 
   // Containing BD and parallel to AA₁: the diagonal section BB₁D₁D, a second plane at 70 %, then 30 %.
   await builderCondition(page, 's:B-D', 'Містить відрізок');
   await builderCondition(page, 's:A-A1', 'Паралельна до нього');
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   // The planes x + y = const, the settled normal (1, 1, 0)/√2 in glTF axes (x, z, −y); the gap is 15 % of 80 mm.
   const normal = [Math.SQRT1_2, 0, -Math.SQRT1_2] as const;
   for (const second of ['70', '30']) {
-    await entry(page, 'Другий переріз: положення').fill(second);
+    await (await entry(page, 'Другий переріз: положення')).fill(second);
     await expectLabelsOnVertices(page, { kind: 'cube' });
     const spans = await partSpans(page, normal);
     const [first, middle, last] = [spans['part-1'], spans['middle-part'], spans['part-2']] as { min: number; max: number }[];
     expect((middle?.min ?? 0) - (first?.max ?? 0)).toBeCloseTo(12, 2);
     expect((last?.min ?? 0) - (middle?.max ?? 0)).toBeCloseTo(12, 2);
   }
-  await page.getByLabel('Розсунути частини').uncheck();
+  await (await shown(page, page.getByLabel('Розсунути частини'))).uncheck();
   await expectLabelsOnVertices(page, { kind: 'cube' });
   const together = await partSpans(page, normal);
   expect((together['middle-part']?.min ?? 0) - (together['part-1']?.max ?? 0)).toBeCloseTo(0, 2);
@@ -550,7 +554,7 @@ async function recordFrames(page: Page) {
 }
 
 async function drag(page: Page, slider: string, from: number, to: number) {
-  const box = await page.getByRole('slider', { name: `${slider}: повзунок` }).boundingBox();
+  const box = await (await shown(page, page.getByRole('slider', { name: `${slider}: повзунок` }))).boundingBox();
   if (box === null) throw new Error(`No slider ${slider}`);
   const y = box.y + box.height / 2;
   await page.mouse.move(box.x + box.width * from, y);
@@ -572,19 +576,20 @@ test('vertex labels stay on the drawn vertices in every frame while sliders are 
   await startBuilder(page);
   // Parallel to ABCD at 30 % of the height, and a second plane: the position kept in percent as the solid changes.
   await builderCondition(page, 'f:ABCD', 'Паралельна грані');
-  await entry(page, 'Положення').fill('30');
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await entry(page, 'Положення')).fill('30');
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   await openSection(page, 'Нахил');
   await openSection(page, 'Висота');
   for (const apart of [true, false]) {
-    if (!apart) await page.getByLabel('Розсунути частини').uncheck();
+    if (!apart) await (await shown(page, page.getByLabel('Розсунути частини'))).uncheck();
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
     const stop = await recordFrames(page);
     await drag(page, 'Зміщення X', 0.5, 0.75);
-    await drag(page, 'Висота AA₁', 0.3, 0.45);
+    // Leaning, the height is no longer the edge AA₁: «Висота».
+    await drag(page, 'Висота', 0.3, 0.45);
     // Typed in quick succession: only the last one is the model in the end.
-    for (const height of ['1,2', '1,3', '1,4', '1,5']) await entry(page, 'Висота AA₁').fill(height);
+    for (const height of ['1,2', '1,3', '1,4', '1,5']) await (await shown(page, prismHeight(page))).fill(height);
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
     await page.waitForTimeout(300);
     const { frames, replaced } = await stop();
@@ -594,7 +599,7 @@ test('vertex labels stay on the drawn vertices in every frame while sliders are 
     expect(replaced).toBe(0);
     expect(Math.max(...frames.map((frame) => frame.meshMm))).toBeLessThan(1e-3);
     expect(Math.max(...frames.map((frame) => frame.pixels))).toBeLessThan(PIXEL_TOLERANCE);
-    const offset = Number.parseFloat((await entry(page, 'Зміщення X').inputValue()).replace(',', '.'));
+    const offset = Number.parseFloat((await (await entry(page, 'Зміщення X')).inputValue()).replace(',', '.'));
     await expectLabelsOnVertices(page, {
       kind: 'parallelepiped',
       baseSideRatio: 1,
@@ -603,7 +608,7 @@ test('vertex labels stay on the drawn vertices in every frame while sliders are 
       offsetXRatio: offset,
       offsetYRatio: 0,
     });
-    await expect(entry(page, 'Висота AA₁')).toHaveValue('1,5');
+    await expect(await shown(page, prismHeight(page))).toHaveValue('1,5');
   }
   expect(errors).toEqual([]);
 });
@@ -630,7 +635,7 @@ test('a triangular prism: through a median and a midline of its base, then throu
   await expect(page.locator('[data-helper]')).toContainText('тут збігається з висотою і бісектрисою');
   await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
   await builderCondition(page, 's:A-A1', 'Паралельна до нього');
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   const median = await builderExport(page);
   expect(median.fileName).toBe('prism-3-sided-inclined-section.3mf');
   const { v } = median;
@@ -668,7 +673,7 @@ test('a hexagonal prism: its shorter and longer base diagonals, each a section t
   await page.goto('/');
   await shapeSelect(page).selectOption({ label: 'Призма' });
   await openAllSections(page);
-  await entry(page, 'Багатокутник').selectOption({ label: 'Правильний шестикутник' });
+  await (await entry(page, 'Багатокутник')).selectOption({ label: 'Правильний шестикутник' });
   await startBuilder(page);
   // All eight faces, each its own; the nine diagonals of each base.
   expect(await page.locator('#prism-builder-element-list optgroup[label="Грані"] option').count()).toBe(8);
@@ -683,7 +688,7 @@ test('a hexagonal prism: its shorter and longer base diagonals, each a section t
   const short = await partVolumes(page);
   const [small, large] = [...short.volumes].sort((a, b) => a - b) as [number, number];
   expect(small / (small + large)).toBeCloseTo(1 / 6, 3);
-  const position = Number.parseFloat((await entry(page, 'Положення').inputValue()).replace(',', '.'));
+  const position = Number.parseFloat((await (await entry(page, 'Положення')).inputValue()).replace(',', '.'));
   expect(Math.min(position, 100 - position)).toBeCloseTo(25, 6);
   expect(errors).toEqual([]);
 });
@@ -695,21 +700,21 @@ test('an oblique pentagonal prism cut perpendicular to its lateral edges, then i
   await page.goto('/');
   await shapeSelect(page).selectOption({ label: 'Призма' });
   await openAllSections(page);
-  await entry(page, 'Багатокутник').selectOption({ label: 'Правильний п’ятикутник' });
-  await entry(page, 'Зміщення X').fill('0,4');
+  await (await entry(page, 'Багатокутник')).selectOption({ label: 'Правильний п’ятикутник' });
+  await (await entry(page, 'Зміщення X')).fill('0,4');
   const shape = { kind: 'prism', baseType: 'regular', baseSides: 5, heightRatio: 2, offsetXRatio: 0.4, offsetYRatio: 0 } as const;
   await startBuilder(page);
   // The lateral edges are segments like any other: perpendicular to AA₁.
   await builderCondition(page, 's:A-A1', 'Перпендикулярна до нього');
-  await entry(page, 'Положення').fill('50');
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await entry(page, 'Положення')).fill('50');
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   const single = await builderExport(page);
   const lateral = [0, 1, 2].map((i) => ((single.v.A1 as Point)[i] as number) - ((single.v.A as Point)[i] as number));
   expect(Math.abs(dotOf(single.plane.normal, lateral as unknown as Point)) / Math.hypot(...lateral)).toBeCloseTo(1, 9);
   await expectLabelsOnVertices(page, shape);
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
   await openSection(page, 'Кріплення');
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Магнітні гнізда' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Магнітні гнізда' });
   const three = await builderExport(page);
   expect(three.names.slice(0, 3)).toEqual(['prism-5-sided-part-1', 'prism-5-sided-middle-part', 'prism-5-sided-part-2']);
   await expectLabelsOnVertices(page, shape);
@@ -743,19 +748,20 @@ test('a plane perpendicular to the lateral edges stays so as the prism leans, an
   await page.goto('/');
   await shapeSelect(page).selectOption({ label: 'Призма' });
   await openAllSections(page);
-  await entry(page, 'Зміщення X').fill('0,4');
+  await (await entry(page, 'Зміщення X')).fill('0,4');
   await startBuilder(page);
-  await entry(page, 'Кут до площини основи').fill('30');
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+  await (await entry(page, 'Кут до площини основи')).fill('30');
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
   await openSection(page, 'Кріплення');
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Магнітні гнізда' });
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Магнітні гнізда' });
+  // Leaving for the connector ended the picking; the section's screen again, without it.
+  await openSectionScreen(page);
   await orbit(page, '70deg 75deg auto');
   for (const lean of ['0,6', '0,2']) {
     await builderCondition(page, 's:A-A1', 'Перпендикулярна до нього');
-    await expect(entry(page, 'Кут до площини основи')).toBeDisabled();
+    await expect(await entry(page, 'Кут до площини основи')).toBeDisabled();
     // The solid leans another way meanwhile: the plane stays perpendicular to its lateral edges.
-    await entry(page, 'Зміщення X').fill(lean);
+    await (await entry(page, 'Зміщення X')).fill(lean);
     const perpendicular = await partVolumes(page);
     expect(perpendicular.volumes).toHaveLength(3);
     const file = await builderExport(page);
@@ -764,7 +770,7 @@ test('a plane perpendicular to the lateral edges stays so as the prism leans, an
     const camera = await cameraOrbit(page);
     // The condition removed: the plane stays where it is, its angles the user's again.
     await clearBuilderConditions(page);
-    await expect(entry(page, 'Кут до площини основи')).toBeEnabled();
+    await expect(await entry(page, 'Кут до площини основи')).toBeEnabled();
     const angles = await partVolumes(page);
     expect(angles.connector).toMatchObject({ settings: { type: 'magnet' } });
     expect(angles.section.secondPositionPercent).toBeDefined();
@@ -773,7 +779,7 @@ test('a plane perpendicular to the lateral edges stays so as the prism leans, an
       expect(Math.abs(volume / (perpendicular.volumes[index] as number) - 1)).toBeLessThan(1e-6);
     });
     expect(await cameraOrbit(page)).toEqual(camera);
-    await expect(page.getByLabel('Розсунути частини')).toBeChecked();
+    await expect(await shown(page, page.getByLabel('Розсунути частини'))).toBeChecked();
     await expectLabelsOnVertices(page, {
       kind: 'prism',
       baseType: 'regular',
@@ -782,7 +788,7 @@ test('a plane perpendicular to the lateral edges stays so as the prism leans, an
       offsetXRatio: Number.parseFloat(lean.replace(',', '.')),
       offsetYRatio: 0,
     });
-    await entry(page, 'Кут до площини основи').fill('25');
+    await (await entry(page, 'Кут до площини основи')).fill('25');
     expect((await partVolumes(page)).section.inclinationDeg).toBeCloseTo(25, 9);
   }
   expect(errors).toEqual([]);
@@ -805,7 +811,7 @@ test('a tetrahedron through its apex, through a base edge and a lateral edge’s
   const v = tetrahedronVertices();
   expectOnBoxPlane(v, median.section, { S: v.S, C: v.C, 'midpoint of AB': midpoint(v.A, v.B) });
   // S and C lie on the plane: each is shown on both parts apart, once the picking is done and the parts are set apart.
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   const labels = await expectLabelsOnVertices(page, { kind: 'tetrahedron' });
   expect(labels.filter((label) => label.name === 'S')).toHaveLength(2);
 
@@ -828,7 +834,7 @@ test('a tetrahedron through its apex, through a base edge and a lateral edge’s
   await clearBuilderConditions(page);
   await builderCondition(page, 's:C-S', 'Паралельна до нього');
   await builderCondition(page, 's:A-B', 'Паралельна до нього');
-  await page.getByRole('button', { name: 'Висота піраміди', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Висота піраміди', exact: true }))).click();
   await builderCondition(page, { label: 'Точка H (основа висоти піраміди)' }, 'Площина проходить через точку');
   const pair = await partVolumes(page);
   const plane = boxPlane(v as never, pair.section as never);
@@ -870,7 +876,7 @@ test('an oblique square pyramid at half its height, and through its apex and a d
   await shapeSelect(page).selectOption({ label: 'Піраміда' });
   await openAllSections(page);
   await openSection(page, 'Вершина');
-  await entry(page, 'Зміщення X').fill('0,3');
+  await (await entry(page, 'Зміщення X')).fill('0,3');
   const shape = { kind: 'pyramid', baseType: 'regular', baseSides: 4, heightRatio: 1, apexXRatio: 0.3, apexYRatio: 0 } as const;
   await startBuilder(page);
   // Five faces, each its own orientation, in the builder's list.
@@ -882,8 +888,8 @@ test('an oblique square pyramid at half its height, and through its apex and a d
     'Грань SDA',
   ]);
   await builderCondition(page, 'f:ABCD', 'Паралельна грані');
-  await entry(page, 'Положення').fill('50');
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await (await entry(page, 'Положення')).fill('50');
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   const half = await partVolumes(page);
   // The apex's part at half height is an eighth of the pyramid.
   const [lower, upper] = [...half.volumes].sort((a, b) => b - a) as [number, number];

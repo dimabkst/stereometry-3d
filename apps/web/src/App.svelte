@@ -96,6 +96,7 @@ import {
   type BuilderTools,
   builderOverlay,
   builderPanel,
+  editsElement,
   handleAmount,
   helperDraftOf,
   initialTools,
@@ -407,7 +408,10 @@ const consequence = $derived(
           ? 'Завантаження вимкнено.'
           : undefined,
 );
-const canReset = $derived(selectedKind !== undefined && canResetShapeParameters(selectedKind, parameterState));
+// With the choices as the request made them: a builder's section, which the reset removes too, counts as a change.
+const canReset = $derived(
+  selectedKind !== undefined && canResetShapeParameters(selectedKind, { ...parameterState, choices: requestChoices }),
+);
 // The download exports the parts of the chosen section, or the whole solid.
 const sectioned = $derived(selectedKind !== undefined && activeSection(selectedKind, requestChoices) !== undefined);
 const separated = $derived(selectedKind !== undefined && partsSeparated(selectedKind, parameterChoices));
@@ -643,8 +647,29 @@ function buildSphereHelper(tools: BuilderTools) {
   const next = editing !== undefined && draft.kind === 'rim' ? editRim(view, editing, draft.azimuth) : addHelper(view, draft);
   updateBuilder(() => next);
   const refused = next.notice !== undefined && next.selected?.kind !== 'helper';
-  builderTools = refused ? tools : { ...tools, tool: undefined, sphereDraft: sphereDraftFor(), chordDraft: { from: '', to: '' } };
+  if (refused) {
+    builderTools = tools;
+    return;
+  }
+  // A circle's point made for a generatrix or a diameter: back to its editor, the new point chosen there; a circle's point is
+  // its helper's own id.
+  const made = next.selected?.kind === 'helper' ? next.selected.id : undefined;
+  builderTools =
+    tools.returnTo !== undefined && draft.kind === 'rim'
+      ? {
+          ...tools,
+          tool: tools.returnTo.tool,
+          sphereDraft: { ...tools.returnTo.sphereDraft, through: made ?? tools.returnTo.sphereDraft.through },
+          returnTo: undefined,
+        }
+      : { ...tools, tool: undefined, sphereDraft: sphereDraftFor(), chordDraft: { from: '', to: '' } };
 }
+
+/** The editor that opened the circle point's editor, back with its draft as it was; none else. */
+const backToParent = (tools: BuilderTools): BuilderTools | undefined =>
+  tools.returnTo === undefined
+    ? undefined
+    : { ...tools, tool: tools.returnTo.tool, sphereDraft: tools.returnTo.sphereDraft, returnTo: undefined };
 
 /** A handle dragged: the plane as the drag began, moved or turned by the whole drag so far. */
 function dragBuilderHandle(drag: HandleDrag) {
@@ -770,6 +795,18 @@ function pickForBuilder(pick: ConstructionPick) {
   );
 }
 
+/** The tools' drafts as a construction starts anew, none left unfinished; a point keeps its last segment and ratio. */
+const freshDrafts = (tools: BuilderTools): BuilderTools => ({
+  ...tools,
+  parked: undefined,
+  returnTo: undefined,
+  diagonalFirst: undefined,
+  pointDraft: { ...tools.pointDraft, editing: undefined },
+  helperDraft: initialTools().helperDraft,
+  sphereDraft: sphereDraftFor(),
+  chordDraft: { from: '', to: '' },
+});
+
 /** What the builder's panel asks for. */
 function onBuilder(event: BuilderEvent) {
   if (builder === undefined) return;
@@ -789,7 +826,12 @@ function onBuilder(event: BuilderEvent) {
       return;
     case 'picking':
       picking(event.on);
-      if (!event.on) builderTools = { ...builderTools, tool: undefined, diagonalFirst: undefined };
+      // «Готово» ends the picking at once; a construction still open is kept unfinished, neither built nor in the way: a circle's
+      // point being made for a generatrix or a diameter is dropped, that construction kept.
+      if (!event.on && builderTools.tool !== undefined) {
+        const open = backToParent(builderTools) ?? builderTools;
+        builderTools = { ...open, tool: undefined, parked: open.tool };
+      }
       return;
     case 'select': {
       const element = elementFromKey(current.solid, event.key);
@@ -826,17 +868,40 @@ function onBuilder(event: BuilderEvent) {
       updateBuilder(removeSecond);
       return;
     case 'tool':
+      // The same construction left unfinished goes on from its draft, unless that draft changes an element: a new one starts.
+      builderTools =
+        builderTools.parked === event.tool && !editsElement(builderTools)
+          ? { ...builderTools, tool: event.tool, parked: undefined }
+          : { ...freshDrafts(builderTools), tool: event.tool };
+      picking(true);
+      return;
+    case 'draft-resume':
+      if (builderTools.parked === undefined) return;
+      builderTools = { ...builderTools, tool: builderTools.parked, parked: undefined };
+      picking(true);
+      return;
+    case 'editor-back':
+      if (builderTools.tool === undefined) return;
+      builderTools = backToParent(builderTools) ?? { ...builderTools, tool: undefined, parked: builderTools.tool };
+      return;
+    case 'editor-cancel':
+      if (builderTools.tool === undefined) return;
+      builderTools = backToParent(builderTools) ?? { ...freshDrafts(builderTools), tool: undefined };
+      return;
+    case 'draft-discard':
+      builderTools = { ...freshDrafts(builderTools), tool: undefined };
+      return;
+    case 'add-circle-point': {
+      const { tool } = builderTools;
+      if (tool !== 'generator' && tool !== 'diameter') return;
       builderTools = {
         ...builderTools,
-        tool: event.tool,
-        diagonalFirst: undefined,
-        pointDraft: { ...builderTools.pointDraft, editing: undefined },
-        helperDraft: initialTools().helperDraft,
+        tool: 'rim',
         sphereDraft: sphereDraftFor(),
-        chordDraft: { from: '', to: '' },
+        returnTo: { tool, sphereDraft: builderTools.sphereDraft },
       };
-      if (event.tool !== undefined) picking(true);
       return;
+    }
     case 'point-draft':
       builderTools = { ...builderTools, pointDraft: { ...builderTools.pointDraft, ...event.draft } };
       return;
@@ -856,7 +921,7 @@ function onBuilder(event: BuilderEvent) {
       if (point === undefined) return;
       const { edge, mode, first, second, segment, reversed } = point;
       builderTools = {
-        ...builderTools,
+        ...freshDrafts(builderTools),
         tool: 'point',
         pointDraft: {
           editing: point.id,
@@ -912,7 +977,7 @@ function onBuilder(event: BuilderEvent) {
       const helper = current.helpers.find((entry) => entry.id === event.id);
       if (helper?.kind !== 'rim') return;
       builderTools = {
-        ...builderTools,
+        ...freshDrafts(builderTools),
         tool: 'rim',
         sphereDraft: {
           editing: helper.id,
@@ -1169,7 +1234,6 @@ function downloadPrintFile() {
         onaction={runPanelAction}
         onroundedit={commitRoundEdit}
         onactivefield={(key) => (activeField = key)}
-        onconstruction={openConstruction}
         oncancelpending={() => (construction = { ...construction, pending: undefined })}
         onbuilder={onBuilder}
       />

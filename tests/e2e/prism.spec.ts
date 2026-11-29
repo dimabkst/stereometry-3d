@@ -177,7 +177,7 @@ test('prism: an invalid height is explained, blocks the download and survives ba
   ] as const) {
     await heightRatio(page).fill(text);
     await expect(heightRatio(page)).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.getByText(message)).toBeVisible();
+    await expect(page.getByText(message).first()).toBeVisible();
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
     await expect(downloadButton(page)).toBeDisabled();
     await expect(heightSlider(page)).toBeDisabled();

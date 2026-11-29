@@ -1,7 +1,13 @@
 import { resolveConstruction } from '@diploma-3d/engine/construction';
 import type { PlaneConstruction } from '@diploma-3d/schema';
 import { describe, expect, it } from 'vitest';
-import { initialParameterChoices, initialParameterTexts, resolveModelRequest } from './parameters.ts';
+import {
+  commitConnectorEdit,
+  initialParameterChoices,
+  initialParameterTexts,
+  type ParameterState,
+  resolveModelRequest,
+} from './parameters.ts';
 
 /** A plane parallel to a cylinder's lower base, its position the user's: 30 % of h = 2r. */
 const CYLINDER_PARALLEL: PlaneConstruction = {
@@ -109,5 +115,23 @@ describe('a request whose section is a builder’s construction', () => {
       { ...initialParameterChoices(), prismBaseType: 'parallelogram' },
     );
     expect(flat.errors.prismParallelogramAngleDeg).toBe('Допустимі значення — від 15° до 165°.');
+  });
+
+  it('keeps a round connector’s dimension typed by hand on a builder’s plane, whose section the stored choice does not name', () => {
+    const choices = { ...initialParameterChoices(), cylinderConnector: 'plug' as const };
+    const requestOf = (state: ParameterState) =>
+      resolveModelRequest('cylinder', state.texts, state.choices, {
+        connectorEdits: state.connectorEdits,
+        builder: { construction: CYLINDER_PARALLEL },
+      });
+    const state: ParameterState = { texts: initialParameterTexts(), choices, connectorEdits: {} };
+    expect(choices.cylinderSection).toBe('none');
+    const fitted = requestOf(state).values.cylinderRoundDiameter as number;
+    // Before the edit, what is shown becomes what is stored, in the context of this plane; then the typed value counts.
+    const committed = commitConnectorEdit('cylinder', state, requestOf(state));
+    expect(committed.connectorEdits?.cylinder).toBeTruthy();
+    const typed = { ...committed, texts: { ...committed.texts, cylinderRoundDiameter: '0,1' } };
+    expect(requestOf(typed).values.cylinderRoundDiameter).toBe(0.1);
+    expect(fitted).not.toBe(0.1);
   });
 });

@@ -8,6 +8,7 @@ import {
   previewViewport,
   selectSolid,
   shapeSelect,
+  shown,
   startBuilder,
   vertexOnScreen,
 } from './helpers.ts';
@@ -118,7 +119,7 @@ async function separate(page: Page): Promise<void> {
   if (await builder.isVisible()) {
     await builder.click();
     // A builder's picking ends with «Готово»; the ball's section has no builder and none.
-    const done = page.getByRole('button', { name: 'Готово', exact: true });
+    const done = await shown(page, page.getByRole('button', { name: 'Готово', exact: true }));
     if (await done.isVisible()) await done.click();
   } else {
     await page.getByLabel('Тип перерізу', { exact: true }).selectOption({ index: 1 });
@@ -180,18 +181,18 @@ test('picking the construction on the model, turning between picks, never moves 
   await expectLoaded(page);
   await startBuilder(page);
   await expectLoaded(page);
-  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
   const initial = await settledCamera(page);
   const center = await viewerCenter(page);
 
   const a = await vertexOnScreen(page, 'A');
   await page.mouse.click(a.x, a.y);
-  await expect(page.getByText(/перша —\s+A\./)).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
   expectSameView(await settledCamera(page), initial);
   // A drag that ends on a vertex turns the camera and neither picks it nor moves the centre.
   const c = await vertexOnScreen(page, 'C');
   await drag(page, { x: c.x - 50, y: c.y }, { x: 50, y: 0 });
-  await expect(page.getByText(/перша —\s+A\./)).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
   const turned = await settledCamera(page);
   expect(turned.orbit.theta).not.toBeCloseTo(initial.orbit.theta, 3);
   expectSameTarget(turned, initial);
@@ -202,7 +203,7 @@ test('picking the construction on the model, turning between picks, never moves 
   await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
 
   await drag(page, center, { x: -60, y: 15 });
-  await page.getByRole('button', { name: 'Точка на ребрі', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Точка на ребрі', exact: true }))).click();
   const beforeEdge = await settledCamera(page);
   const dd1 = await edgeOnScreen(page, 'D-D1', 0.5);
   await page.mouse.click(dd1.x, dd1.y);
@@ -213,7 +214,7 @@ test('picking the construction on the model, turning between picks, never moves 
 
   // Another pick, still in place.
   await drag(page, center, { x: 40, y: -10 });
-  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
   const beforeRepick = await settledCamera(page);
   const [b, c1] = [await vertexOnScreen(page, 'B'), await vertexOnScreen(page, 'C1')];
   await page.mouse.click(b.x, b.y);

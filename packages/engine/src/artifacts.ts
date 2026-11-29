@@ -42,6 +42,7 @@ import {
   type SectionPart,
   type Solid,
 } from './model.ts';
+import type { SectionPlateGeometry } from './plate.ts';
 import { withScope } from './scope.ts';
 import type { Plane } from './section.ts';
 import { roundDimensionsMm } from './shapes/round.ts';
@@ -350,8 +351,8 @@ function partRegions({ solids, section }: GeneratedModel, tolerance: number): Ma
         regions.set(
           index,
           regionOf([
-            { plane: 0, offset: first, side: 1 },
-            { plane: 1, offset: second as number, side: -1 },
+            { plane: 0, offset: first + half, side: 1 },
+            { plane: 1, offset: (second as number) - half, side: -1 },
           ]),
         );
         break;
@@ -466,6 +467,7 @@ function previewObjects(model: GeneratedModel, gap: number): PreviewObject[] {
       section?.linked !== undefined ? withPlaneTones(model, object) : withSectionTones(model, object, solids[index] as Solid),
     );
   if (section === undefined || gap === 0) return shown;
+  if (section.plate !== undefined && section.secondInterface !== undefined) return explodedAroundPlates(model, shown, gap);
   if (section.plate !== undefined) return explodedAroundPlate(model, shown, gap);
   if (section.secondInterface !== undefined) return explodedAlongPlanes(model, shown);
   if (section.linked !== undefined) return explodedAroundMiddle(model, shown, section.linked.interfaces);
@@ -723,11 +725,39 @@ const withAppearance = (solid: Solid): PreviewObject => (solid.part === 'plate' 
  */
 function explodedAroundPlate(model: GeneratedModel, shown: readonly PreviewObject[], gap: number): PreviewObject[] {
   const { plane, plate } = model.section as NonNullable<GeneratedModel['section']>;
-  const half = (plate?.thickness ?? 0) / 2;
+  // The parts by the side of the plane they lie on: below or above a horizontal plate, numbered beside another one.
+  const negative = model.solids.some((solid) => solid.part === 'part-1') ? 'part-1' : 'lower';
+  const positive = negative === 'part-1' ? 'part-2' : 'upper';
+  const { down, up } = plateClearances(model, plane, (plate?.thickness ?? 0) / 2, gap, {
+    negative: (solid) => solid.part === negative,
+    positive: (solid) => solid.part === positive,
+    plate: (solid) => solid.part === 'plate',
+    dowels: (solid) => solid.part === 'dowel',
+  });
+  return shown.map((object, index) => {
+    const part = model.solids[index]?.part;
+    if (part === negative || part === 'dowel') return { ...object, displayOffset: scaled(plane.normal, -down) };
+    if (part === positive) return { ...object, displayOffset: scaled(plane.normal, up) };
+    return object;
+  });
+}
+
+/**
+ * How far apart one plate's assembly opens along the plane's normal, by the rule of `explodedAroundPlate`: `down` between the
+ * part on the negative side, with the dowels seated in it, and the plate, `up` between the plate and the part on the positive
+ * side, each `gap` beyond what still reaches across, measured on the meshes from the plate's faces.
+ */
+function plateClearances(
+  model: GeneratedModel,
+  plane: Plane,
+  half: number,
+  gap: number,
+  kinds: Readonly<Record<'negative' | 'positive' | 'plate' | 'dowels', (solid: Solid) => boolean>>,
+): { readonly down: number; readonly up: number } {
   // The extent of a kind of solid along the normal from the middle plane; empty, and so never reaching, without one.
-  const heights = (part: Solid['part']) => {
+  const heights = (kind: (solid: Solid) => boolean) => {
     let [min, max] = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
-    for (const { mesh } of model.solids.filter((solid) => solid.part === part)) {
+    for (const { mesh } of model.solids.filter(kind)) {
       for (let vertex = 0; vertex < vertexCount(mesh); vertex += 1) {
         const [x, y, z] = vertexAt(mesh, vertex);
         const height = plane.normal[0] * x + plane.normal[1] * y + plane.normal[2] * z - plane.offset;
@@ -736,23 +766,56 @@ function explodedAroundPlate(model: GeneratedModel, shown: readonly PreviewObjec
     }
     return { min, max };
   };
-  // The parts by the side of the plane they lie on: below or above a horizontal plate, numbered beside another one.
-  const negative = model.solids.some((solid) => solid.part === 'part-1') ? 'part-1' : 'lower';
-  const positive = negative === 'part-1' ? 'part-2' : 'upper';
-  const [lower, upper, plateHeights, dowels] = ([negative, positive, 'plate', 'dowel'] as const).map(heights) as [
+  const [lower, upper, plateHeights, dowels] = [kinds.negative, kinds.positive, kinds.plate, kinds.dowels].map(heights) as [
     ReturnType<typeof heights>,
     ReturnType<typeof heights>,
     ReturnType<typeof heights>,
     ReturnType<typeof heights>,
   ];
   // How far what moves down reaches above the plate's lower face, and the plate below it; likewise upwards.
-  const down = Math.max(0, lower.max + half, dowels.max + half) + Math.max(0, -half - plateHeights.min) + gap;
-  const up = Math.max(0, half - upper.min) + Math.max(0, plateHeights.max - half) + gap;
+  return {
+    down: Math.max(0, lower.max + half, dowels.max + half) + Math.max(0, -half - plateHeights.min) + gap,
+    up: Math.max(0, half - upper.min) + Math.max(0, plateHeights.max - half) + gap,
+  };
+}
+
+/**
+ * Two parallel planes' plates and parts moved apart along their shared normal for display: the middle part stays, and each
+ * plate opens from it, and the outer part from the plate beyond it, by a single plate's rule at that plane, see
+ * `plateClearances`: the lower plate by its `up` along −n and the lower part, with the dowels of the lower plane, by `up` +
+ * `down` further; the upper plate by its `down` along +n and the upper part by `down` + `up`, the upper plane's dowels staying
+ * seated in the middle part. Every interface opens, none is an assembly path.
+ */
+function explodedAroundPlates(model: GeneratedModel, shown: readonly PreviewObject[], gap: number): PreviewObject[] {
+  const section = model.section as NonNullable<GeneratedModel['section']>;
+  const second = section.secondInterface as NonNullable<typeof section.secondInterface>;
+  const half = (section.plate?.thickness ?? 0) / 2;
+  const isLower = (solid: Solid) => solid.part === 'lower' || solid.part === 'part-1';
+  const isUpper = (solid: Solid) => solid.part === 'upper' || solid.part === 'part-2';
+  const ofJoint = (part: SectionPart, joint: 0 | 1) => (solid: Solid) => solid.part === part && (solid.joint ?? 0) === joint;
+  const first = plateClearances(model, section.plane, half, gap, {
+    negative: isLower,
+    positive: (solid) => solid.part === 'middle',
+    plate: ofJoint('plate', 0),
+    dowels: ofJoint('dowel', 0),
+  });
+  const upper = plateClearances(model, second.plane, half, gap, {
+    negative: (solid) => solid.part === 'middle',
+    positive: isUpper,
+    plate: ofJoint('plate', 1),
+    dowels: ofJoint('dowel', 1),
+  });
+  const { normal } = section.plane;
+  const moveOf = (solid: Solid): number => {
+    if (isLower(solid) || ofJoint('dowel', 0)(solid)) return -(first.up + first.down);
+    if (ofJoint('plate', 0)(solid)) return -first.up;
+    if (ofJoint('plate', 1)(solid)) return upper.down;
+    if (isUpper(solid)) return upper.down + upper.up;
+    return 0;
+  };
   return shown.map((object, index) => {
-    const part = model.solids[index]?.part;
-    if (part === negative || part === 'dowel') return { ...object, displayOffset: scaled(plane.normal, -down) };
-    if (part === positive) return { ...object, displayOffset: scaled(plane.normal, up) };
-    return object;
+    const moved = moveOf(model.solids[index] as Solid);
+    return moved === 0 ? object : { ...object, displayOffset: scaled(normal, moved) };
   });
 }
 
@@ -775,13 +838,16 @@ function explodedAroundPlate(model: GeneratedModel, shown: readonly PreviewObjec
  */
 function printOrientation(model: GeneratedModel): readonly (Solid & ThreeMfObject)[] {
   const { section } = model;
-  const plate = section?.plate;
-  const connector = section?.connector;
-  if (plate === undefined) return partsOrientation(model);
-  // On its edge, the tongues' sliding direction upwards, or flat on a face, its normal along the cut's.
-  const up = connector?.type === 'dovetail' ? connector.frame.u : plate.frame.n;
+  if (section?.plate === undefined) return partsOrientation(model);
+  // Beside a second plane, each plate by its own plane's plate and connector.
+  const upOf = (joint: 0 | 1 | 2 | undefined) => {
+    const own = joint === 1 ? section.secondInterface : section;
+    const plate = own?.plate ?? (section.plate as SectionPlateGeometry);
+    // On its edge, the tongues' sliding direction upwards, or flat on a face, its normal along the cut's.
+    return own?.connector?.type === 'dovetail' ? own.connector.frame.u : plate.frame.n;
+  };
   return partsOrientation(model).map((solid) =>
-    solid.part === 'plate' ? { ...solid, mesh: rotateOntoZ(solid.mesh, up) } : solid,
+    solid.part === 'plate' ? { ...solid, mesh: rotateOntoZ(solid.mesh, upOf(solid.joint)) } : solid,
   );
 }
 
@@ -827,8 +893,10 @@ function partsOrientation({ solids, section, spec }: GeneratedModel): readonly (
     // The upper base's height, a prism's; the apex's for a pyramid, whose top is no face.
     const baseHeight = Math.max(...Object.values(boxVertices(spec.shape, spec.scale)).map(([, , z]) => z));
     const { normal } = section.plane;
-    const protrudes = connector?.type === 'plug' || connector?.type === 'dovetail';
+    // Beside a section plate the tongues are the plate's, and the parts only have grooves.
+    const protrudes = connector?.type === 'plug' || (connector?.type === 'dovetail' && section.plate === undefined);
     return solids.map((solid) => {
+      if (solid.part === 'plate') return solid;
       if (solid.part === 'dowel') return { ...solid, mesh: rotateOntoZ(solid.mesh, normal) };
       const negative = solid.part === 'lower' || solid.part === 'part-1' || solid.part === 'middle';
       const outward = negative ? normal : scaled(normal, -1);
