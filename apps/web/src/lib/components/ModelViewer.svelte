@@ -1,8 +1,8 @@
 <script lang="ts">
 import { GLB_MEDIA_TYPE, type VertexLabel } from '@diploma-3d/engine';
 import { onMount, untrack } from 'svelte';
+import { CONSTRUCTION_HOVER_ATTRIBUTE, type ConstructionPick, type ConstructionView } from '../model/constructionView.ts';
 import type { Theme } from '../model/theme.ts';
-import { CONSTRUCTION_HOVER_ATTRIBUTE, type ConstructionPick, type ConstructionView } from '../model/throughPoint.ts';
 import type { PreviewHighlight } from '../shapes.ts';
 import ConstructionOverlay from './ConstructionOverlay.svelte';
 import PointLabel from './PointLabel.svelte';
@@ -12,13 +12,12 @@ const NO_HIGHLIGHT: PreviewHighlight = { materials: [], labels: [] };
 let {
   glb,
   viewKey,
+  sameModel = false,
   alt,
   onshow,
   onload,
   onerror,
-  oncamerachange,
   labels = [],
-  highlight: givenHighlight,
   construction,
   onconstructionpick,
   theme,
@@ -34,19 +33,14 @@ let {
    * when its section changes: the new parts are placed in the GLB, and the camera has no part in that.
    */
   viewKey: string;
+  /** Whether `glb` is another view of the model on screen, its parts together or apart, which keeps the camera exactly. */
+  sameModel?: boolean;
   alt: string;
   /** A model replaces the one on screen: called just before its first frame, with its own look and labels already in place. */
   onshow?: ((glb: Uint8Array<ArrayBuffer>) => void) | undefined;
   /** A model has loaded and is drawn. */
   onload: (glb: Uint8Array<ArrayBuffer>) => void;
   onerror: (glb: Uint8Array<ArrayBuffer>) => void;
-  /** The camera's direction in radians: θ around the vertical axis from the model's −Y side, φ from straight above. */
-  oncamerachange?: (direction: { theta: number; phi: number }) => void;
-  /**
-   * What the control in use changes, shown stronger: the GLB's materials by name, a section's planes (`plane-…`) lit and its
-   * guides (`guide-…`) kept bright while the others recede, and the labels by their shown names.
-   */
-  highlight?: PreviewHighlight | undefined;
   /**
    * The construction view: the assembled solid drawn translucent, its edges, the segment, M and the section over it, and a tap
    * choosing an element; undefined for the ordinary preview. See `ConstructionOverlay`.
@@ -181,7 +175,9 @@ type CameraElement = HTMLElement & {
   cameraTarget: string;
   fieldOfView: string;
   readonly updateComplete: Promise<boolean>;
-  getCameraOrbit(): { theta: number; phi: number };
+  getCameraOrbit(): { theta: number; phi: number; radius: number };
+  getCameraTarget(): { x: number; y: number; z: number };
+  getFieldOfView(): number;
   jumpCameraToGoal(): void;
   requestUpdate(name?: string): void;
 };
@@ -249,7 +245,8 @@ const highlightSafely = (element: CameraElement, shown: PreviewHighlight) => {
   }
 };
 
-const highlight = $derived(givenHighlight ?? NO_HIGHLIGHT);
+// No control in use asks for emphasis: every guide is bright, no plane glows, the guides in the theme's outline colour.
+const highlight = NO_HIGHLIGHT;
 
 let elementDefined = $state(false);
 // The labels of the model on screen: a new model's are shown with it, not over the one it replaces; see `start`.
@@ -297,6 +294,7 @@ let framedKey: string | undefined;
  */
 async function frame(element: CameraElement, orbit: string) {
   await element.updateComplete;
+  pinned = false;
   element.cameraOrbit = orbit;
   element.cameraTarget = 'auto auto auto';
   element.fieldOfView = 'auto';
@@ -347,23 +345,39 @@ $effect(() => {
   shadowRoot.adoptedStyleSheets = [...shadowRoot.adoptedStyleSheets, sheet];
 });
 
-$effect(() => {
-  if (viewer === undefined || oncamerachange === undefined) return;
-  const [element, report] = [viewer, oncamerachange];
-  const handleChange = () => {
-    const { theta, phi } = element.getCameraOrbit();
-    report({ theta, phi });
-  };
-  element.addEventListener('camera-change', handleChange);
-  element.addEventListener('load', handleChange);
-  return () => {
-    element.removeEventListener('camera-change', handleChange);
-    element.removeEventListener('load', handleChange);
-  };
-});
-
 /** A model to show: its GLB, its labels, and the shape it is of, which decides whether the view is reset. */
-type Shown = { readonly glb: Uint8Array<ArrayBuffer>; readonly labels: readonly VertexLabel[]; readonly key: string };
+type Shown = {
+  readonly glb: Uint8Array<ArrayBuffer>;
+  readonly labels: readonly VertexLabel[];
+  readonly key: string;
+  /** Another view of the model on screen, its parts together or apart: the camera stays exactly as it is. */
+  readonly sameModel: boolean;
+};
+
+// Whether the camera was pinned to where it was for another view of the same model; a new model is framed again.
+let pinned = false;
+
+/**
+ * The camera for the model about to load: pinned, its orbit, target and field of view as they are now, for another view of the
+ * model on screen, which model-viewer would otherwise refit to its own bounds; for a new model, back to fitting itself, from the
+ * direction it has, as model-viewer does for every model it loads.
+ */
+function cameraFor(element: CameraElement, sameModel: boolean) {
+  const { theta, phi, radius } = element.getCameraOrbit();
+  if (sameModel) {
+    const { x, y, z } = element.getCameraTarget();
+    element.cameraOrbit = `${theta}rad ${phi}rad ${radius}m`;
+    element.cameraTarget = `${x}m ${y}m ${z}m`;
+    element.fieldOfView = `${element.getFieldOfView()}deg`;
+    pinned = true;
+    return;
+  }
+  if (!pinned) return;
+  element.cameraOrbit = `${theta}rad ${phi}rad auto`;
+  element.cameraTarget = 'auto auto auto';
+  element.fieldOfView = 'auto';
+  pinned = false;
+}
 
 /**
  * The element stays mounted while models are replaced, so the camera and WebGL context are kept. One model loads at a time:
@@ -379,6 +393,7 @@ let shownUrl: string | undefined;
 let sourceElement: CameraElement | undefined;
 
 function start(element: CameraElement, next: Shown) {
+  cameraFor(element, next.sameModel);
   const url = URL.createObjectURL(new Blob([next.glb], { type: GLB_MEDIA_TYPE }));
   loading = { ...next, url };
   sourceElement = element;
@@ -466,7 +481,7 @@ $effect(() => {
 
 $effect(() => {
   if (viewer === undefined) return;
-  const next = { glb, labels: untrack(() => labels), key: untrack(() => viewKey) };
+  const next = { glb, labels: untrack(() => labels), key: untrack(() => viewKey), sameModel: untrack(() => sameModel) };
   if (loading === undefined) start(viewer, next);
   else waiting = next;
 });

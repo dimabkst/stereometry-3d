@@ -1,45 +1,17 @@
 import {
-  axisParallelCylinderSection,
-  axisParallelOffsetLimitPercent,
   type BoxLikeShape,
-  ballOffsetLimitPercent,
   ballRadiusMm,
-  ballSection,
-  boxSection,
   boxVertices,
-  coneApexChord,
-  coneObliqueSection,
-  coneSection,
-  coneVerticalSection,
   cutOfSection,
   DOVETAIL_PROPORTIONS,
-  isApexChordUsable,
-  obliqueCylinderSection,
   ROUND_CONNECTOR_PROPORTIONS,
   roundDimensionsMm,
+  type SectionedShape,
   solidCut,
-  verticalOffsetLimitPercent,
 } from '@diploma-3d/engine';
-import {
-  BOX_SECTION_TYPES,
-  type BoxSectionSpec,
-  type ConeShape,
-  type CylinderShape,
-  type PhysicalScale,
-  type SectionType,
-  type ShapeKind,
-} from '@diploma-3d/schema';
+import type { PhysicalScale, Section, ShapeKind } from '@diploma-3d/schema';
 import { formatDecimal, formatSteppedDecimal, parseDecimal, type StepRange } from '../decimal.ts';
-import {
-  BOX_SOLIDS,
-  type BoxSolid,
-  boxContextOf,
-  boxKeysOf,
-  boxSectionOf,
-  boxSectionReady,
-  boxShapeOf,
-  isBoxSolid,
-} from './box.ts';
+import { BOX_SOLIDS, type BoxSolid, boxShapeOf, isBoxSolid } from './box.ts';
 import type { ParameterChoices, ParameterValues } from './parameters.ts';
 
 /** What turns the connector settings into millimetres: the assembled model's longest side M and the solid's size. */
@@ -47,22 +19,12 @@ export type ConnectorScale = {
   readonly longestDimensionMm: number;
   readonly radiusMm: number;
   readonly heightMm: number;
-  /** The actual section's extent along u of the current or last valid oblique plane. */
-  readonly obliqueSpanMm?: number | undefined;
-  /** The actual section's extent along u of a cone's current or last valid cut; a cylinder's is its diameter. */
-  readonly parallelSpanMm?: number | undefined;
-  /** The same of a cone's vertical cut; a cylinder's is its height. */
-  readonly verticalSpanMm?: number | undefined;
-  /** The same of a plane through a cone's apex. */
-  readonly apexSpanMm?: number | undefined;
-  /** The same of a ball's horizontal cut. */
-  readonly horizontalSpanMm?: number | undefined;
-  /** The same of a cylinder's plane parallel to its axis, along the axis. */
-  readonly axisSpanMm?: number | undefined;
-  /** The same of the first plane through a cylinder's shared generatrix, which the other planes' share in percent follows. */
-  readonly linkedSpanMm?: number | undefined;
-  /** The same of a cube's or parallelepiped's current or last valid plane, whatever its mode. */
-  readonly boxSpanMm?: number | undefined;
+  /**
+   * The current or last valid section's extent along its u, the engine's own: what a dovetail's length and a pair's spacing are
+   * percentages of. A cut parallel to a cylinder's bases spans its diameter; a plane through a shared generatrix is measured with
+   * the second plane at a right angle, so that the second plane does not change the first one's connector.
+   */
+  readonly spanMm?: number | undefined;
 };
 
 /** The fields shown in millimetres as generated: a multiplier or percentage, or a twist connector's millimetres. */
@@ -86,46 +48,16 @@ export type ScaledConnectorKey =
   | `${BoxSolid}${'DovetailSize' | 'DovetailLengthPercent' | 'RoundDiameter' | 'RoundDepth' | 'RoundSpacingPercent'}`;
 
 /**
- * Millimetres per unit of each stored setting, following the engine's formulas: the dovetail's height h = 0,025·M·k and
- * its length L = (p/100)·S along the section's span S; the
- * round connectors' diameter d = 0,0625·M·k_d, a plug's height e = 0,05·M·k_e or a dowel's whole length 2e, and a pair's
- * distance from the centre s = (p/100)·S/2. The span is the diameter 2r in a cylinder's parallel cut, the height H in a
- * vertical one and the actual section's extent along u in an oblique one and in a cone. The stored values stay the source of truth, so a new M
- * scales every connector as before and a new radius, height or plane keeps the proportions.
+ * Millimetres per unit of each stored setting, following the engine's formulas: the dovetail's height h = 0,025·M·k and its length
+ * L = (p/100)·S along the section's span S; the round connectors' diameter d = 0,0625·M·k_d, a plug's height e = 0,05·M·k_e or a
+ * dowel's whole length 2e, and a pair's distance from the centre s = (p/100)·S/2. The stored values stay the source of truth, so a
+ * new M scales every connector as before and a new solid or plane keeps the proportions.
  */
 export function connectorUnits(
-  {
-    longestDimensionMm: m,
-    radiusMm: r,
-    heightMm,
-    obliqueSpanMm,
-    parallelSpanMm,
-    verticalSpanMm,
-    apexSpanMm,
-    horizontalSpanMm,
-    axisSpanMm,
-    linkedSpanMm,
-    boxSpanMm,
-  }: ConnectorScale,
+  { longestDimensionMm: m, radiusMm: r, spanMm }: ConnectorScale,
   roundType: 'plug' | 'dowel',
-  sectionType: SectionType = 'parallel-to-bases',
 ): Readonly<Record<ScaledConnectorKey, number>> {
-  const span =
-    sectionType === 'vertical'
-      ? (verticalSpanMm ?? heightMm)
-      : sectionType === 'oblique'
-        ? (obliqueSpanMm ?? 2 * r)
-        : sectionType === 'oblique-apex'
-          ? (apexSpanMm ?? 2 * r)
-          : sectionType === 'horizontal'
-            ? (horizontalSpanMm ?? 2 * r)
-            : sectionType === 'axis-parallel'
-              ? (axisSpanMm ?? heightMm)
-              : sectionType === 'shared-generatrix'
-                ? (linkedSpanMm ?? heightMm)
-                : sectionType === 'parallel-to-bases'
-                  ? (parallelSpanMm ?? 2 * r)
-                  : (boxSpanMm ?? heightMm);
+  const span = spanMm ?? 2 * r;
   const size = DOVETAIL_PROPORTIONS.height * m;
   const length = span / 100;
   const diameter = ROUND_CONNECTOR_PROPORTIONS.diameter * m;
@@ -164,209 +96,59 @@ export function connectorUnits(
   };
 }
 
-/**
- * The cylinder's scale from valid values: M, h/r and d/r give the radius and height as the engine builds them, and a
- * valid oblique plane its section's span; while the plane is being corrected, `previous` keeps the last span.
- */
-export function cylinderConnectorScale(
-  values: {
-    readonly printSizeMm?: number | undefined;
-    readonly cylinderHeightRatio?: number | undefined;
-    readonly cylinderOffsetRatio?: number | undefined;
-    readonly cylinderObliquePositionPercent?: number | undefined;
-    readonly cylinderObliqueInclinationDeg?: number | undefined;
-    readonly cylinderObliqueDirectionDeg?: number | undefined;
-    readonly cylinderAxisOffsetPercent?: number | undefined;
-    readonly cylinderAxisDirectionDeg?: number | undefined;
-    readonly cylinderLinkedGeneratrixDeg?: number | undefined;
-    readonly cylinderLinkedFirstPlaneDeg?: number | undefined;
-  },
-  previous?: ConnectorScale,
-): ConnectorScale | undefined {
-  const { printSizeMm, cylinderHeightRatio, cylinderOffsetRatio } = values;
-  if (printSizeMm === undefined || cylinderHeightRatio === undefined || cylinderOffsetRatio === undefined) return undefined;
-  const shape = { kind: 'cylinder', heightRatio: cylinderHeightRatio, offsetRatio: cylinderOffsetRatio } as const;
-  const scale = { longestDimensionMm: printSizeMm };
-  const { radius, height } = roundDimensionsMm(shape, scale);
-  const {
-    cylinderObliquePositionPercent: positionPercent,
-    cylinderObliqueInclinationDeg: inclinationDeg,
-    cylinderObliqueDirectionDeg: directionDeg,
-  } = values;
-  const obliqueSpanMm =
-    positionPercent === undefined || inclinationDeg === undefined || directionDeg === undefined
-      ? previous?.obliqueSpanMm
-      : obliqueCylinderSection(shape, scale, { positionPercent, inclinationDeg, directionDeg }).span;
-  const { cylinderAxisOffsetPercent: axisOffset, cylinderAxisDirectionDeg: axisDirection } = values;
-  const axisSpanMm =
-    axisOffset === undefined ||
-    axisDirection === undefined ||
-    Math.abs(axisOffset) > axisParallelOffsetLimitPercent(shape, scale, axisDirection)
-      ? previous?.axisSpanMm
-      : axisParallelCylinderSection(shape, scale, { offsetPercent: axisOffset, offsetDirectionDeg: axisDirection }).span;
-  const { cylinderLinkedGeneratrixDeg: generatrixDeg, cylinderLinkedFirstPlaneDeg: firstPlaneDeg } = values;
-  const linkedSpanMm =
-    generatrixDeg === undefined || firstPlaneDeg === undefined
-      ? previous?.linkedSpanMm
-      : linkedFirstSpan(shape, scale, generatrixDeg, firstPlaneDeg, previous?.linkedSpanMm);
-  return { longestDimensionMm: printSizeMm, radiusMm: radius, heightMm: height, obliqueSpanMm, axisSpanMm, linkedSpanMm };
+/** The solid of valid values, or none while one of them is not valid. */
+function shapeOf(kind: ShapeKind, values: ParameterValues, choices: ParameterChoices | undefined): SectionedShape | undefined {
+  if (isBoxSolid(kind)) return boxShapeOf(kind, values, choices) as SectionedShape | undefined;
+  if (kind === 'ball') return { kind: 'ball' };
+  if (kind !== 'cylinder' && kind !== 'cone') return undefined;
+  const [heightRatio, offsetRatio] =
+    kind === 'cylinder'
+      ? [values.cylinderHeightRatio, values.cylinderOffsetRatio]
+      : [values.coneHeightRatio, values.coneOffsetRatio];
+  return heightRatio === undefined || offsetRatio === undefined ? undefined : { kind, heightRatio, offsetRatio };
 }
 
-/**
- * The span of the first plane through a shared generatrix, which the second plane does not change: with the second at a right
- * angle, which keeps the generatrices apart for every first plane that cuts the cylinder; the last span for one that does not.
- */
-function linkedFirstSpan(
-  shape: CylinderShape,
-  scale: PhysicalScale,
-  generatrixDeg: number,
-  firstPlaneDeg: number,
-  previous: number | undefined,
-): number | undefined {
-  const planes = { generatrixDeg, firstPlaneDeg, dihedralDeg: 90, otherSide: false, third: false };
+/** The section's span, the engine's, as `ConnectorScale.spanMm` measures it; undefined where the solid does not take the plane. */
+function spanOf(shape: SectionedShape, scale: PhysicalScale, section: Section): number | undefined {
+  const { connector: _connector, ...plane } = section as Section & { readonly plate?: unknown };
+  const { plate: _plate, ...bare } = plane as typeof plane & { readonly plate?: unknown };
+  const measured = (bare.type === 'shared-generatrix' ? { ...bare, dihedralDeg: 90 } : bare) as Section;
   try {
-    return solidCut(shape, scale, cutOfSection({ type: 'shared-generatrix', ...planes })).span;
+    return solidCut(shape, scale, cutOfSection(measured)).span;
   } catch {
-    return previous;
+    return undefined;
   }
 }
 
-/** The span of a vertical cut within its limit; a plane beyond that has no usable section, and keeps the last span. */
-function verticalSpanOf(
-  shape: ConeShape,
-  scale: PhysicalScale,
-  offsetPercent: number | undefined,
-  previous: number | undefined,
-): number | undefined {
-  if (offsetPercent === undefined || Math.abs(offsetPercent) > verticalOffsetLimitPercent(shape, scale)) return previous;
-  return coneVerticalSection(shape, scale, offsetPercent).span;
-}
-
 /**
- * The cone's scale from valid values: its radius and height as the engine builds it, and the actual spans of its valid
- * cuts; while a cut is being corrected, `previous` keeps the last span.
- */
-export function coneConnectorScale(
-  values: {
-    readonly printSizeMm?: number | undefined;
-    readonly coneHeightRatio?: number | undefined;
-    readonly coneOffsetRatio?: number | undefined;
-    readonly coneSectionPercent?: number | undefined;
-    readonly coneSectionOffsetPercent?: number | undefined;
-    readonly coneObliquePositionPercent?: number | undefined;
-    readonly coneObliqueInclinationDeg?: number | undefined;
-    readonly coneObliqueDirectionDeg?: number | undefined;
-    readonly coneApexInclinationDeg?: number | undefined;
-    readonly coneApexDirectionDeg?: number | undefined;
-  },
-  previous?: ConnectorScale,
-): ConnectorScale | undefined {
-  const { printSizeMm, coneHeightRatio, coneOffsetRatio, coneSectionPercent, coneSectionOffsetPercent } = values;
-  if (printSizeMm === undefined || coneHeightRatio === undefined || coneOffsetRatio === undefined) return undefined;
-  const shape = { kind: 'cone', heightRatio: coneHeightRatio, offsetRatio: coneOffsetRatio } as const;
-  const scale = { longestDimensionMm: printSizeMm };
-  const { radius, height } = roundDimensionsMm(shape, scale);
-  const parallelSpanMm =
-    coneSectionPercent === undefined ? previous?.parallelSpanMm : coneSection(shape, scale, coneSectionPercent).span;
-  const verticalSpanMm = verticalSpanOf(shape, scale, coneSectionOffsetPercent, previous?.verticalSpanMm);
-  const { coneObliquePositionPercent: positionPercent, coneObliqueInclinationDeg, coneObliqueDirectionDeg } = values;
-  const obliqueSpanMm =
-    positionPercent === undefined || coneObliqueInclinationDeg === undefined || coneObliqueDirectionDeg === undefined
-      ? previous?.obliqueSpanMm
-      : coneObliqueSection(shape, scale, {
-          positionPercent,
-          inclinationDeg: coneObliqueInclinationDeg,
-          directionDeg: coneObliqueDirectionDeg,
-        }).span;
-  const apex =
-    values.coneApexInclinationDeg === undefined || values.coneApexDirectionDeg === undefined
-      ? undefined
-      : { inclinationDeg: values.coneApexInclinationDeg, directionDeg: values.coneApexDirectionDeg };
-  // A plane that does not split the cone has no usable section, and keeps the last span.
-  const apexSpanMm =
-    apex === undefined || !isApexChordUsable(coneApexChord(shape, scale, apex))
-      ? previous?.apexSpanMm
-      : coneObliqueSection(shape, scale, apex).span;
-  return {
-    longestDimensionMm: printSizeMm,
-    radiusMm: radius,
-    heightMm: height,
-    parallelSpanMm,
-    verticalSpanMm,
-    obliqueSpanMm,
-    apexSpanMm,
-  };
-}
-
-/** The ball's scale: its radius, and the actual span of a cut within the limit; `previous` keeps the last span otherwise. */
-export function ballConnectorScale(
-  values: { readonly printSizeMm?: number | undefined; readonly ballSectionOffsetPercent?: number | undefined },
-  previous?: ConnectorScale,
-): ConnectorScale | undefined {
-  const { printSizeMm, ballSectionOffsetPercent: offset } = values;
-  if (printSizeMm === undefined) return undefined;
-  const scale = { longestDimensionMm: printSizeMm };
-  const radiusMm = ballRadiusMm(scale);
-  const horizontalSpanMm =
-    offset === undefined || Math.abs(offset) > ballOffsetLimitPercent(scale)
-      ? previous?.horizontalSpanMm
-      : ballSection(scale, offset).span;
-  return { longestDimensionMm: printSizeMm, radiusMm, heightMm: 2 * radiusMm, horizontalSpanMm };
-}
-
-/**
- * A cube's or parallelepiped's scale: its height, and the actual span of its valid plane, whatever the mode, read off the
- * solid as the engine builds it; `previous` keeps the last span while the plane is not valid, or without the choices.
- */
-export function boxConnectorScale(
-  kind: BoxSolid,
-  values: ParameterValues,
-  choices: ParameterChoices | undefined,
-  previous?: ConnectorScale,
-): ConnectorScale | undefined {
-  const shape = boxShapeOf(kind, values, choices);
-  const { printSizeMm } = values;
-  if (shape === undefined || printSizeMm === undefined) return undefined;
-  const scale = { longestDimensionMm: printSizeMm };
-  const solid = shape as BoxLikeShape;
-  // The solid's height: its upper base's, or a pyramid's apex's.
-  const heightMm = Math.max(...Object.values(boxVertices(solid, scale)).map(([, , z]) => z));
-  const keys = boxKeysOf(kind);
-  const type = choices?.[keys.Section];
-  let boxSpanMm = previous?.boxSpanMm;
-  if (choices !== undefined && type !== undefined && type !== 'none' && isBoxCut(type)) {
-    const context = boxContextOf(kind, choices, shape);
-    if (boxSectionReady(keys, type, choices, values, context)) {
-      try {
-        boxSpanMm = boxSection(solid, scale, {
-          box: boxSectionOf(keys, type, choices, (key) => values[key] as number, false, context),
-        }).span;
-      } catch {
-        // A plane that does not cut the solid, or through a point on its line, keeps the last span.
-      }
-    }
-  }
-  return { longestDimensionMm: printSizeMm, radiusMm: printSizeMm / 2, heightMm, boxSpanMm };
-}
-
-const isBoxCut = (type: SectionType): type is BoxSectionSpec['type'] => (BOX_SECTION_TYPES as readonly string[]).includes(type);
-
-/**
- * The scale of the solid's connector settings; undefined for a solid without them, or while a value it needs is invalid. A
- * cube's or parallelepiped's plane depends on the choices of its mode as well.
+ * The scale of the solid's connector settings: M, the solid's radius and height as the engine builds it, and the span of the
+ * section to join, the current one or, while it is being corrected, `previous`'s; undefined for a solid without connectors or
+ * while a value it needs is invalid.
  */
 export function connectorScaleOf(
   kind: ShapeKind,
-  values: Parameters<typeof cylinderConnectorScale>[0] &
-    Parameters<typeof coneConnectorScale>[0] &
-    Parameters<typeof ballConnectorScale>[0],
+  values: ParameterValues,
   previous?: ConnectorScale,
   choices?: ParameterChoices,
+  section?: Section,
 ): ConnectorScale | undefined {
-  if (isBoxSolid(kind)) return boxConnectorScale(kind, values as ParameterValues, choices, previous);
-  if (kind === 'cylinder') return cylinderConnectorScale(values, previous);
-  if (kind === 'ball') return ballConnectorScale(values, previous);
-  return kind === 'cone' ? coneConnectorScale(values, previous) : undefined;
+  const shape = shapeOf(kind, values, choices);
+  const { printSizeMm } = values;
+  if (shape === undefined || printSizeMm === undefined) return undefined;
+  const scale = { longestDimensionMm: printSizeMm };
+  const [radiusMm, heightMm] =
+    shape.kind === 'ball'
+      ? [ballRadiusMm(scale), 2 * ballRadiusMm(scale)]
+      : shape.kind === 'cylinder' || shape.kind === 'cone'
+        ? [roundDimensionsMm(shape, scale).radius, roundDimensionsMm(shape, scale).height]
+        : [printSizeMm / 2, Math.max(...Object.values(boxVertices(shape as BoxLikeShape, scale)).map(([, , z]) => z))];
+  const spanMm = (section === undefined ? undefined : spanOf(shape, scale, section)) ?? previous?.spanMm;
+  return { longestDimensionMm: printSizeMm, radiusMm, heightMm, spanMm };
+}
+
+/** The scale of the default cylinder at the default size, before any valid one exists. */
+export function cylinderConnectorScale(values: ParameterValues): ConnectorScale | undefined {
+  return connectorScaleOf('cylinder', values);
 }
 
 // Display and slider precision: a thousandth of a millimetre.

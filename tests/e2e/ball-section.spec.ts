@@ -8,10 +8,10 @@ import {
   type ModelViewerElement,
   modelViewer,
   openAllSections,
-  openSection,
   parameterSection,
   previewViewport,
   shapeSelect,
+  startBuilder,
 } from './helpers.ts';
 
 const OFFSET = 'Зміщення від центра';
@@ -22,12 +22,12 @@ const partsButton = (page: Page) => page.getByRole('button', { name: 'Заван
 const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
 const slider = (page: Page, label: string) => page.getByRole('slider', { name: `${label}: повзунок`, exact: true });
 
+/** The ball's section: «Додати переріз» starts it through the centre, at an offset of 0, with no type to choose. */
 async function chooseCut(page: Page): Promise<void> {
   await page.goto('/');
   await shapeSelect(page).selectOption({ label: 'Куля' });
   await openAllSections(page);
-  await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Горизонтальний' });
+  await startBuilder(page);
   await openAllSections(page);
 }
 
@@ -58,7 +58,13 @@ test('ball: a horizontal section starts through the centre, as two equal halves 
   const errors = collectErrors(page);
   await chooseCut(page);
   await expectReady(page);
-  expect(await entry(page, 'Тип перерізу').locator('option').allTextContents()).toEqual(['Без перерізу', 'Горизонтальний']);
+  // No section-type selector, no angle, direction, construction tools or conditions: one offset per plane.
+  for (const label of ['Тип перерізу', 'Кут до площини Oxy', 'Напрям нахилу', 'Зі списку']) {
+    await expect(entry(page, label)).toHaveCount(0);
+  }
+  for (const tool of ['Точка на поверхні', 'Діаметр', 'Точка на відрізку', 'Відрізок між точками']) {
+    await expect(page.getByRole('button', { name: tool, exact: true })).toHaveCount(0);
+  }
   await expect(entry(page, OFFSET)).toHaveValue('0');
   await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('горизонтальний');
   const { names, objects } = await download(page);
@@ -85,6 +91,9 @@ test('its offset moves in steps of 5 up to ±80 %, a typed value stays within th
   await entry(page, OFFSET).fill('81');
   await expect(page.getByText(/від -80 % до 80 %/)).toBeVisible();
   await expect(partsButton(page)).toBeDisabled();
+  // Zero is the plane through the centre again.
+  await entry(page, OFFSET).fill('0');
+  await expectReady(page);
   await entry(page, OFFSET).fill('50');
   await expectReady(page);
   const { objects } = await download(page);
@@ -168,8 +177,9 @@ test('a new maximum dimension keeps the percentage; a reset restores 0 and keeps
   await expect(entry(page, OFFSET)).toHaveValue('25');
   await page.getByRole('button', { name: 'Скинути параметри фігури' }).click();
   await expect(entry(page, 'Найбільший габарит')).toHaveValue('160');
-  await expect(entry(page, 'Тип перерізу')).toHaveValue('none');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Горизонтальний' });
+  await expect(page.getByRole('button', { name: 'Додати переріз', exact: true })).toBeVisible();
+  await expect(entry(page, OFFSET)).toHaveCount(0);
+  await startBuilder(page);
   await openAllSections(page);
   await expect(entry(page, OFFSET)).toHaveValue('0');
 });
@@ -181,7 +191,7 @@ test('separating lifts the upper part, or slides it off the tongue, only in the 
   };
   await chooseCut(page);
   await expectReady(page);
-  expect((await size())[1]).toBeGreaterThan(90);
+  await expect.poll(async () => (await size())[1]).toBeGreaterThan(90);
   expect((await size())[2]).toBeLessThan(82);
   await page.getByRole('checkbox', { name: 'Розсунути частини', exact: true }).uncheck();
   await expect.poll(async () => (await size())[1]).toBeLessThan(82);

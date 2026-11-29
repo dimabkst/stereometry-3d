@@ -48,6 +48,11 @@ export function prismShapeProportions(shape: PrismShape): PrismProportions {
       return trianglePrismProportions(shape);
     case 'trapezoid':
       return trapezoidPrismProportions(shape);
+    case 'rectangle':
+    case 'rhombus':
+    case 'parallelogram':
+      // A parallelogram of any family, from the same vertices as the pyramid's and the parallelepiped's base.
+      return { base: baseVertices(shape), height: shape.heightRatio, offset: [shape.offsetXRatio, shape.offsetYRatio] };
   }
 }
 

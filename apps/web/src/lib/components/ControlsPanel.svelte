@@ -2,6 +2,7 @@
 import { tick } from 'svelte';
 import { formatSteppedDecimal } from '../decimal.ts';
 import { formatPhysical, shownText, storedText } from '../model/connectorScale.ts';
+import type { ConstructionField } from '../model/constructionView.ts';
 import {
   alignedTrapezoidShift,
   isScaledConnectorKey,
@@ -10,14 +11,12 @@ import {
   type ParameterKey,
   type ParameterTexts,
   type ParameterValues,
-  type PilotChoice,
   type TrapezoidAlignment,
 } from '../model/parameters.ts';
-import type { ConstructionField } from '../model/throughPoint.ts';
+import type { BuilderEvent } from '../model/planeBuilderView.ts';
 import type { TiltMode, TiltSolid } from '../model/tilt.ts';
 import {
   type ActionField,
-  type LinkedDiagramField,
   type NoteField,
   type NumericField,
   type PanelAction,
@@ -30,21 +29,14 @@ import {
 } from '../shapes.ts';
 import Button from './Button.svelte';
 import Checkbox from './Checkbox.svelte';
-import DiagonalConstruction from './DiagonalConstruction.svelte';
-import FaceConstruction from './FaceConstruction.svelte';
 import Field from './Field.svelte';
 import FieldDisclosure from './FieldDisclosure.svelte';
 import HelpToggle from './HelpToggle.svelte';
-import LinkedBaseDiagram from './LinkedBaseDiagram.svelte';
-import NormalConstruction from './NormalConstruction.svelte';
 import NumberField from './NumberField.svelte';
-import PairConstruction from './PairConstruction.svelte';
 import ParameterSection from './ParameterSection.svelte';
-import SectionSwatch from './SectionSwatch.svelte';
+import PlaneBuilder from './PlaneBuilder.svelte';
 import SegmentedControl from './SegmentedControl.svelte';
 import Select from './Select.svelte';
-import ThroughPointConstruction from './ThroughPointConstruction.svelte';
-import TraceConstruction from './TraceConstruction.svelte';
 
 let {
   panel,
@@ -61,8 +53,8 @@ let {
   onroundedit,
   onactivefield,
   onconstruction,
-  onpilotchoice,
   oncancelpending,
+  onbuilder,
 }: {
   panel: ShapePanel;
   texts: ParameterTexts;
@@ -85,18 +77,14 @@ let {
   onactivefield?: ((key: string | undefined) => void) | undefined;
   /** Opens a field of the pilot's construction, or closes it; see `ThroughPointField`. */
   onconstruction?: ((open: ConstructionField | undefined) => void) | undefined;
-  onpilotchoice?: ((choice: PilotChoice) => void) | undefined;
   oncancelpending?: (() => void) | undefined;
+  /** The cube's section builder's requests. */
+  onbuilder?: ((event: BuilderEvent) => void) | undefined;
 } = $props();
 
 /** Closing a group closes the construction inside it, and with it the model's picking. */
 function closeConstructionIn(section: Section) {
-  const open = section.fields.some(
-    (field) =>
-      ((field.type === 'through-point' || field.type === 'face-construction') && field.open !== undefined) ||
-      ((field.type === 'diagonal-construction' || field.type === 'normal-construction' || field.type === 'trace-construction') &&
-        field.open),
-  );
+  const open = section.fields.some((field) => field.type === 'plane-builder' && field.panel.picking);
   if (open) onconstruction?.(undefined);
 }
 
@@ -184,6 +172,18 @@ export async function focusField(key: ParameterKey): Promise<void> {
   document.getElementById(key)?.focus();
 }
 
+/**
+ * Opens a group and brings one of its fields into view with focus on its first control: the way from a problem said beside the
+ * preview to the controls that correct it, on the user's request alone.
+ */
+export async function revealField(sectionKey: string, fieldKey: string): Promise<void> {
+  openSections[sectionKey] = true;
+  await tick();
+  const slot = sectionsElement?.querySelector<HTMLElement>(`[data-field-key="${CSS.escape(fieldKey)}"]`);
+  slot?.scrollIntoView({ block: 'center' });
+  slot?.querySelector<HTMLElement>('select, input, button, textarea, [tabindex]')?.focus({ preventScroll: true });
+}
+
 /** Centred when every offset is zero, moved otherwise; undefined while any is not valid, in either input mode. */
 function offsetState(group: TiltGroup): 'centred' | 'moved' | undefined {
   const positions = group.offsetKeys.map((key) => values[key]);
@@ -266,13 +266,6 @@ const alignments: readonly { readonly alignment: TrapezoidAlignment; readonly la
   </p>
 {/snippet}
 
-{#snippet diagramView(field: LinkedDiagramField)}
-  <LinkedBaseDiagram
-    diagram={field.diagram}
-    active={activeField === undefined ? [] : (field.affects[activeField] ?? [])}
-  />
-{/snippet}
-
 {#snippet actionView(field: ActionField)}
   <div class="group-actions">
     <Button
@@ -328,55 +321,8 @@ const alignments: readonly { readonly alignment: TrapezoidAlignment; readonly la
         >
           {#each section.fields as field (field.key)}
             <div class="field-slot" data-field-key={field.key}>
-            {#if field.type === 'linked-diagram'}
-              {@render diagramView(field)}
-            {:else if field.type === 'through-point'}
-              <ThroughPointConstruction
-                {field}
-                bind:texts
-                {values}
-                onopen={(open) => onconstruction?.(open)}
-                onchoice={(choice) => onpilotchoice?.(choice)}
-                oncancelpending={() => oncancelpending?.()}
-              />
-            {:else if field.type === 'diagonal-construction'}
-              <DiagonalConstruction
-                {field}
-                onopen={(open) => onconstruction?.(open)}
-                onchoice={(choice) => onpilotchoice?.(choice)}
-                oncancelpending={() => oncancelpending?.()}
-              />
-            {:else if field.type === 'trace-construction'}
-              <TraceConstruction
-                {field}
-                bind:texts
-                {values}
-                onopen={(open) => onconstruction?.(open)}
-                onchoice={(choice) => onpilotchoice?.(choice)}
-              />
-            {:else if field.type === 'pair-construction'}
-              <PairConstruction
-                {field}
-                onopen={(open) => onconstruction?.(open)}
-                onchoice={(choice) => onpilotchoice?.(choice)}
-              />
-            {:else if field.type === 'normal-construction'}
-              <NormalConstruction
-                {field}
-                onopen={(open) => onconstruction?.(open)}
-                onchoice={(choice) => onpilotchoice?.(choice)}
-                oncancelpending={() => oncancelpending?.()}
-              />
-            {:else if field.type === 'face-construction'}
-              <FaceConstruction
-                {field}
-                bind:texts
-                {values}
-                onopen={(open) => onconstruction?.(open)}
-                onchoice={(choice) => onpilotchoice?.(choice)}
-              />
-            {:else if field.type === 'section-mark'}
-              <p class="section-mark"><SectionSwatch tone={field.tone} /> {field.label}</p>
+            {#if field.type === 'plane-builder'}
+              <PlaneBuilder panel={field.panel} onevent={(event) => onbuilder?.(event)} />
             {:else if field.type === 'choice'}
               <Field label={field.label} forId={field.key}>
                 <Select id={field.key} bind:value={choices[field.key]} options={field.options} />
@@ -568,14 +514,6 @@ const alignments: readonly { readonly alignment: TrapezoidAlignment; readonly la
     gap: var(--space-2);
   }
 
-  .section-mark {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin: 0;
-    color: var(--color-text);
-    font-size: var(--text-small);
-  }
 
   .group-status {
     margin: 0;

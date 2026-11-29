@@ -47,6 +47,13 @@ export interface RoundDimensions {
 }
 
 /** r, h and d in millimetres, from the one scale that makes the longest side of the displaced solid's box L. */
+/** The round solid at a base radius of 1: its axis vector (d, 0, h)/r from the base's centre, as `roundDimensionsMm` scales it. */
+export const roundAxisAtUnitRadius = (shape: RoundShape): readonly [number, number, number] => [
+  shape.offsetRatio,
+  0,
+  shape.heightRatio,
+];
+
 export function roundDimensionsMm(shape: RoundShape, scale: PhysicalScale): RoundDimensions {
   const radius = scale.longestDimensionMm / Math.max(...roundBoundingSize(shape));
   return { radius, height: shape.heightRatio * radius, offset: shape.offsetRatio * radius };

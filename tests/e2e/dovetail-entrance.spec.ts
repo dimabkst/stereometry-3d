@@ -4,6 +4,8 @@ import { readThreeMf } from '../../packages/engine/src/export/three-mf.test-help
 import { findMeshDefects } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  coneCut,
+  cylinderCut,
   type ModelViewerElement,
   modelViewer,
   openAllSections,
@@ -33,7 +35,7 @@ test('a cone’s axial cut: the groove opens at the top or towards the base, wit
   await shapeSelect(page).selectOption({ label: 'Конус' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Вертикальний' });
+  await coneCut(page, 'Вертикальний');
   await openAllSections(page);
   await entry(page, 'Тип кріплення').selectOption({ label: 'Ластівчин хвіст' });
   await expect(entry(page, ENTRANCE).locator('option')).toHaveText(['Зверху', 'Знизу']);
@@ -80,7 +82,7 @@ test('a horizontal cut names the two lateral sides', async ({ page }) => {
   await shapeSelect(page).selectOption({ label: 'Циліндр' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно основам' });
+  await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
   await entry(page, 'Тип кріплення').selectOption({ label: 'Ластівчин хвіст' });
   await expect(entry(page, ENTRANCE).locator('option')).toHaveText(['З одного боку', 'З протилежного боку']);

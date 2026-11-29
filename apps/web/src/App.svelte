@@ -1,63 +1,50 @@
 <script lang="ts">
 import { THREE_MF_MEDIA_TYPE } from '@diploma-3d/engine';
-import { type BoxSegment, type BoxVertex, PYRAMID_APEX, type ShapeKind } from '@diploma-3d/schema';
+import {
+  type ConstructionKind,
+  type ConstructionShape,
+  constructionOf,
+  constructionSolidOf,
+  isConstructionShape,
+  resolvedState,
+  triangleFaces,
+} from '@diploma-3d/engine/construction';
+import { type BoxSegment, type BoxVertex, type ShapeKind } from '@diploma-3d/schema';
 import { untrack } from 'svelte';
 import AppHeader from './lib/components/AppHeader.svelte';
 import Button from './lib/components/Button.svelte';
 import ControlsPanel from './lib/components/ControlsPanel.svelte';
 import NumberField from './lib/components/NumberField.svelte';
 import PreviewPanel from './lib/components/PreviewPanel.svelte';
+import type { Problem } from './lib/components/ProblemPanel.svelte';
 import Select from './lib/components/Select.svelte';
 import ThemeToggle from './lib/components/ThemeToggle.svelte';
+import { formatDecimal } from './lib/decimal.ts';
 import { saveFile } from './lib/download.ts';
-import { angleConstructionDraftOf, anglePilotActive, referenceFaceOf, referenceFaces } from './lib/model/angleConstruction.ts';
-import {
-  type BoxSolid,
-  boxContextFrom,
-  boxKeysOf,
-  boxTopologyFor,
-  isBoxSolid,
-  pairOf,
-  segmentKey,
-  segmentOf,
-  traceSelection,
-  vertexName,
-} from './lib/model/box.ts';
+import { boxShapeOf, segmentKey, segmentOf } from './lib/model/box.ts';
 import { buildModel } from './lib/model/buildModel.ts';
-import { type ConnectorScale, connectorScaleOf } from './lib/model/connectorScale.ts';
+import type { ConnectorScale } from './lib/model/connectorScale.ts';
 import {
-  copiesOf,
-  diagonalFamilies,
-  diagonalPartners,
-  diagonalPilotActive,
-  diagonalsThrough,
-  familyOf,
-} from './lib/model/diagonalConstruction.ts';
-import { faceConstructionDraftOf, facePilotActive } from './lib/model/faceConstruction.ts';
+  BALL_STEP_PERCENT,
+  type ConstructionField,
+  type ConstructionModel,
+  type ConstructionPick,
+  canonicalSegment,
+  type HandleDrag,
+} from './lib/model/constructionView.ts';
 import { describeModelError, type ModelState, visibleArtifacts } from './lib/model/modelState.ts';
-import { normalEntries, normalPilotActive } from './lib/model/normalConstruction.ts';
 import {
   activeConnector,
   activeSection,
   addSecondCut,
-  angleSideRefusal,
-  applyPilotChoice,
-  axialAxisParallel,
   type ConnectorEdits,
   canResetShapeParameters,
   commitConnectorEdit,
-  followNormal,
-  followTrace,
   initialParameterChoices,
   initialParameterTexts,
-  LINKED_TEXT_KEYS,
-  linkedAxial,
   magnetAllowancesChanged,
-  normalAlongManual,
   type ParameterExact,
-  type ParameterKey,
   type ParameterState,
-  type PilotChoice,
   PLATE_TWIST_NOTICE,
   partsSeparated,
   plateChosen,
@@ -67,39 +54,63 @@ import {
   resetShapeParameters,
   resolveModelRequest,
   type SectionRanges,
-  secondCutChosen,
   sectionKeys,
-  settleBoxChoices,
-  startApexSection,
-  startLineAngle,
-  startLinkedSection,
-  startPoint,
-  startTracePoint,
-  switchLinkedAlternative,
   switchTiltMode,
-  throughHeightFoot,
-  traceThrough,
 } from './lib/model/parameters.ts';
+import {
+  activeView,
+  addCondition,
+  addDiagonal,
+  addHelper,
+  addLinkedSection,
+  addPoint,
+  addSecond,
+  type BuilderState,
+  chooseAlternative,
+  editAngle,
+  editConditionEdge,
+  editNumber,
+  editPoint,
+  editRim,
+  editSection,
+  elementFromKey,
+  initialBuilder,
+  pointShare,
+  removeCondition,
+  removeHelper,
+  removeLinkedSection,
+  removePoint,
+  removeSecond,
+  removeSection,
+  rotate,
+  selectElement,
+  setClosingSection,
+  startBuilder,
+  translate,
+  translateSecond,
+  updateActive,
+  withSolid,
+} from './lib/model/planeBuilder.ts';
+import {
+  type BuilderEvent,
+  type BuilderTools,
+  builderOverlay,
+  builderPanel,
+  handleAmount,
+  helperDraftOf,
+  initialTools,
+  isTriangleTool,
+  sphereDraftFor,
+  sphereHelperDraftOf,
+  turnAxis,
+  withHandleFrame,
+} from './lib/model/planeBuilderView.ts';
 import { loadPrintSizeText, savePrintSize } from './lib/model/printSize.ts';
 import { applyTheme, loadTheme, saveTheme, type Theme } from './lib/model/theme.ts';
-import {
-  type ConstructionDraft,
-  type ConstructionField,
-  type ConstructionPick,
-  canonicalSegment,
-  constructionDraftOf,
-  constructionTargets,
-  eligibleSecondVertices,
-  isConstructionSolid,
-  type ThroughPointSelection,
-  throughPointSelection,
-} from './lib/model/throughPoint.ts';
 import { initialTiltModes, type TiltMode, type TiltSolid } from './lib/model/tilt.ts';
-import { tracePilotActive, traceTargetOf } from './lib/model/traceConstruction.ts';
 import {
   isAvailableShape,
   type PanelAction,
-  previewHighlightOf,
   printSizeField,
   sectionNumberFields,
   shapeLabel,
@@ -143,18 +154,31 @@ let construction = $state.raw<{
   readonly pending: BoxVertex | undefined;
   readonly notice: string | undefined;
 }>({ field: undefined, pending: undefined, notice: undefined });
-// A switch to the other plane at the angle waiting for its model, with the state to restore if it cannot be built.
-let angleSwitch = $state.raw<{ readonly key: string | undefined; readonly previous: ParameterState }>();
-// The section's field the user changed last, where a problem that any of them could cause is said.
-let editedField = $state<ParameterKey>();
-let seenLinkedTexts: Partial<Record<ParameterKey, string>> = {};
-$effect.pre(() => {
-  for (const key of LINKED_TEXT_KEYS) {
-    const text = parameterTexts[key];
-    if (seenLinkedTexts[key] !== undefined && seenLinkedTexts[key] !== text) editedField = key;
-    seenLinkedTexts = { ...seenLinkedTexts, [key]: text };
-  }
+// Each builder solid's section builder, and the tools of the one shown, apart from the parameters, which follow it; the builder
+// as a handle's drag began. Each starts on its solid's default proportions, replaced by the actual solid as soon as it is known.
+// The ball has no builder: its section is set by its offset from the centre alone, see `ballPlaneSection`.
+const builderOf = (shape: ConstructionShape) => initialBuilder(constructionSolidOf(shape));
+let builders = $state.raw<Readonly<Record<ConstructionKind, BuilderState>>>({
+  cube: builderOf({ kind: 'cube' }),
+  pyramid: builderOf({ kind: 'pyramid', baseType: 'regular', baseSides: 3, heightRatio: 1, apexXRatio: 0, apexYRatio: 0 }),
+  tetrahedron: builderOf({ kind: 'tetrahedron' }),
+  cuboid: builderOf({ kind: 'cuboid', widthRatio: 1.5, heightRatio: 2 }),
+  parallelepiped: builderOf({
+    kind: 'parallelepiped',
+    baseSideRatio: 1,
+    heightRatio: 1,
+    baseAngleDeg: 60,
+    offsetXRatio: 0,
+    offsetYRatio: 0,
+  }),
+  prism: builderOf({ kind: 'prism', baseType: 'regular', baseSides: 3, heightRatio: 2, offsetXRatio: 0, offsetYRatio: 0 }),
+  cylinder: builderOf({ kind: 'cylinder', heightRatio: 2, offsetRatio: 0 }),
+  cone: builderOf({ kind: 'cone', heightRatio: 2, offsetRatio: 0 }),
 });
+let builderTools = $state.raw<BuilderTools>(initialTools());
+let dragStart: BuilderState | undefined;
+// Whether a builder's handle is held: its plane follows at once, the printable model only once it is let go.
+let handleDragging = $state(false);
 
 const selectedKind = $derived(isAvailableShape(selectedShape) ? selectedShape : undefined);
 const selectedShapeName = $derived(shapeLabel(selectedShape));
@@ -165,6 +189,17 @@ const parameterState = $derived<ParameterState>({
   tiltModes,
   connectorEdits,
 });
+/**
+ * The solid whose sections the builder makes, if the one shown is such: every box solid, a cube, a parallelepiped, a prism or a
+ * pyramid of any base, the tetrahedron among them, a cylinder and a cone; by its kind alone, so that a value being typed does not
+ * switch the panel.
+ */
+const builderKind = $derived<ConstructionKind | undefined>(
+  selectedKind !== undefined && isConstructionShape({ kind: selectedKind }) ? (selectedKind as ConstructionKind) : undefined,
+);
+const builder = $derived(builderKind === undefined ? undefined : builders[builderKind]);
+// The construction the request carries, the builder's own data: the engine resolves it for the request and the download alike.
+const builderConstruction = $derived(builder?.active === true ? constructionOf(builder) : undefined);
 // The last valid scale of each solid with connectors, so that its settings stay in millimetres while the print size or
 // the solid is being corrected.
 let lastConnectorScales = $state.raw<Partial<Record<ShapeKind, ConnectorScale>>>({});
@@ -177,31 +212,24 @@ const request = $derived(
         tiltModes,
         connectorScale: lastConnectorScale,
         connectorEdits,
-        edited: editedField,
+        ...(isConstructionShape({ kind: selectedKind }) ? { builder: { construction: builderConstruction } } : {}),
       }),
 );
-const connectorScale = $derived(
-  selectedKind === undefined
-    ? undefined
-    : (connectorScaleOf(selectedKind, request?.values ?? {}, lastConnectorScale, parameterChoices) ?? lastConnectorScale),
-);
+// The choices as the request made them: a builder's section's type and planes among them, which the panel's fields follow.
+const requestChoices = $derived(request?.choices ?? parameterChoices);
+// The scale of the connector's fields, with the span of the section the request resolved.
+const connectorScale = $derived(request?.connectorScale ?? lastConnectorScale);
 $effect.pre(() => {
   if (selectedKind === undefined) return;
   // Only a different scale is stored: the request reads it, so storing an equal copy would recompute it in a loop.
   const last = untrack(() => lastConnectorScales[selectedKind]);
-  const current = connectorScaleOf(selectedKind, request?.values ?? {}, last, parameterChoices);
+  const current = request?.connectorScale;
   if (
     current !== undefined &&
     (current.longestDimensionMm !== last?.longestDimensionMm ||
       current.radiusMm !== last?.radiusMm ||
       current.heightMm !== last?.heightMm ||
-      current.obliqueSpanMm !== last?.obliqueSpanMm ||
-      current.parallelSpanMm !== last?.parallelSpanMm ||
-      current.verticalSpanMm !== last?.verticalSpanMm ||
-      current.apexSpanMm !== last?.apexSpanMm ||
-      current.horizontalSpanMm !== last?.horizontalSpanMm ||
-      current.axisSpanMm !== last?.axisSpanMm ||
-      current.boxSpanMm !== last?.boxSpanMm)
+      current.spanMm !== last?.spanMm)
   ) {
     lastConnectorScales = { ...untrack(() => lastConnectorScales), [selectedKind]: current };
   }
@@ -214,12 +242,12 @@ const connectorContext = $derived(
     ? ''
     : [
         selectedKind,
-        activeSection(selectedKind, parameterChoices) ?? 'none',
-        activeConnector(selectedKind, parameterChoices) ?? 'none',
+        activeSection(selectedKind, requestChoices) ?? 'none',
+        activeConnector(selectedKind, requestChoices) ?? 'none',
         parameterChoices[sectionKeys[selectedKind]?.round.count ?? 'cylinderRoundCount'],
         parameterChoices[sectionKeys[selectedKind]?.round.profile ?? 'cylinderRoundProfile'],
         parameterChoices[sectionKeys[selectedKind]?.dovetailEntrance ?? 'cylinderDovetailEntrance'],
-        plateChosen(selectedKind, parameterChoices) ? 'plate' : 'no-plate',
+        plateChosen(selectedKind, requestChoices) ? 'plate' : 'no-plate',
       ].join(':'),
 );
 $effect.pre(() => {
@@ -237,10 +265,70 @@ const sectionRanges = $derived.by(() => {
 });
 // Texts that denote the same specification ("1,5" and "1.50") share a key and do not trigger a rebuild.
 const requestKey = $derived(request?.key);
+// The builder's solid as its valid values make it now; while they are not valid, the builder keeps the last one.
+const builderShape = $derived.by((): ConstructionShape | undefined => {
+  if (builderKind === undefined) return undefined;
+  if (builderKind === 'cube') return { kind: 'cube' };
+  const values = request?.values ?? {};
+  if (builderKind === 'cylinder' || builderKind === 'cone') {
+    const prefix = builderKind === 'cylinder' ? 'cylinder' : 'cone';
+    const heightRatio = values[`${prefix}HeightRatio`];
+    const offsetRatio = values[`${prefix}OffsetRatio`];
+    return heightRatio === undefined || offsetRatio === undefined ? undefined : { kind: builderKind, heightRatio, offsetRatio };
+  }
+  const shape = boxShapeOf(builderKind, values, parameterChoices);
+  return shape !== undefined && shape.kind === builderKind ? (shape as ConstructionShape) : undefined;
+});
+$effect.pre(() => {
+  const kind = builderKind;
+  const shape = builderShape;
+  if (kind === undefined || shape === undefined) return;
+  const solid = constructionSolidOf(shape);
+  const all = untrack(() => builders);
+  if (all[kind].solid !== solid) builders = { ...all, [kind]: updateActive(all[kind], (state) => withSolid(state, solid)) };
+});
+/** A change to the section being edited: the only one, or one of a cylinder's two through a generatrix. */
+function updateBuilder(change: (state: BuilderState) => BuilderState) {
+  if (builderKind === undefined) return;
+  builders = { ...builders, [builderKind]: updateActive(builders[builderKind], change) };
+}
+/** A change to the builder as a whole: a cylinder's second section through a generatrix added, removed or chosen. */
+function updateWholeBuilder(change: (state: BuilderState) => BuilderState) {
+  if (builderKind === undefined) return;
+  builders = { ...builders, [builderKind]: change(builders[builderKind]) };
+}
+// The construction as the engine resolves it on the solid at the export's scale: its section and their outlines, for the preview.
+const builderScale = $derived({ longestDimensionMm: request?.values.printSizeMm ?? 80 });
+const builderResult = $derived(
+  builder?.active === true && builderShape !== undefined && builder.solid === constructionSolidOf(builderShape)
+    ? resolvedState(builderShape, builder, builderScale)
+    : undefined,
+);
+// Whether the builder gives a section now: planes that cut the solid as one of its own sections.
+const builderGives = $derived(builderResult?.section !== undefined);
+// A horizontal plane has no direction of its own: its field shows 0°.
+const builderDirection = 0;
+const builderLimit = $derived(
+  builder === undefined || !builder.active ? undefined : (request?.sectionLimit ?? request?.connectorStatus?.unavailable),
+);
+// The ball's planes are edited on the model while its section is there and its editing is open, as a builder's are.
+const ballEditing = $derived(
+  selectedKind === 'ball' && parameterChoices.ballSection === 'horizontal' && construction.field === 'ball',
+);
+const builderPanelView = $derived(
+  builder === undefined
+    ? undefined
+    : builderPanel(activeView(builder), builderTools, {
+        picking: construction.field === 'builder',
+        limit: builderLimit,
+        direction: builderDirection,
+        whole: builder,
+      }),
+);
 const panel = $derived(
   selectedKind === undefined
     ? { type: 'fixed' as const, note: '' }
-    : shapePanel(selectedKind, parameterChoices, {
+    : shapePanel(selectedKind, requestChoices, {
         tiltModes,
         values: request?.values,
         connectorScale,
@@ -249,8 +337,9 @@ const panel = $derived(
         connectorNotice: plateNotice,
         magnetAllowancesChanged: selectedKind !== undefined && magnetAllowancesChanged(selectedKind, parameterTexts),
         plateClipped: request?.plateClipped,
-        construction: { ...construction, switching: angleSwitch !== undefined },
-        pilotDraft: request?.pilotDraft,
+        cutHorizontal: request?.cutHorizontal,
+        ballEditing,
+        planeBuilder: builderPanelView,
       }),
 );
 const invalidFields = $derived(
@@ -258,67 +347,93 @@ const invalidFields = $derived(
     .filter((field) => request?.errors[field.key] !== undefined)
     .map(({ key, label }) => ({ key, label })),
 );
+/**
+ * Every current problem, said once beside the preview whatever the sidebar shows: the fields refused, a section the builder does
+ * not give or cannot print, a connector that does not fit, a model that failed; each with the way to its controls. None of them
+ * stops the editing: only the export waits for valid data.
+ */
+const problems = $derived.by((): Problem[] => {
+  const list: Problem[] = [];
+  const errors = request?.errors ?? {};
+  for (const field of invalidFields) {
+    list.push({
+      key: `field-${field.key}`,
+      title: field.label,
+      text: errors[field.key] ?? '',
+      action: { label: 'Показати поле', run: () => controls?.focusField(field.key) },
+    });
+  }
+  const section = selectedKind === undefined ? undefined : `${selectedKind}-section`;
+  const toBuilder =
+    builderKind === undefined || section === undefined
+      ? undefined
+      : { label: 'Показати переріз', run: () => controls?.revealField(section, `${builderKind}-plane-builder`) };
+  if (builder?.active === true && builderResult !== undefined && !builderGives && builderPanelView !== undefined) {
+    list.push({ key: 'section-missing', title: 'Переріз не визначено', text: builderPanelView.status.text, action: toBuilder });
+  }
+  if (request?.sectionLimit !== undefined) {
+    list.push({ key: 'section-limit', title: 'Переріз не придатний до друку', text: request.sectionLimit, action: toBuilder });
+  }
+  const unavailable = request?.connectorStatus?.unavailable;
+  const keys = selectedKind === undefined ? undefined : sectionKeys[selectedKind];
+  if (unavailable !== undefined && keys !== undefined && selectedKind !== undefined) {
+    const group = `${selectedKind}-connector`;
+    list.push({
+      key: 'connector',
+      title: 'Кріплення не вміщується',
+      text: unavailable,
+      action: { label: 'Показати кріплення', run: () => controls?.revealField(group, keys.connector) },
+    });
+  }
+  if (model.status === 'error') {
+    list.push({
+      key: 'model-error',
+      title: 'Не вдалося створити модель',
+      text: model.message,
+      action: { label: 'Спробувати ще раз', run: () => (attempt += 1) },
+    });
+  }
+  return list;
+});
+/** What the problems mean for the preview and the export. */
+const consequence = $derived(
+  problems.length === 0
+    ? undefined
+    : model.status === 'invalid'
+      ? 'Перегляд не оновлено: показано останню правильну модель. Завантаження вимкнено, доки параметри не стануть правильними.'
+      : request?.connectorStatus?.unavailable !== undefined
+        ? 'Показано переріз без кріплення; завантаження вимкнено.'
+        : model.status === 'error'
+          ? 'Завантаження вимкнено.'
+          : undefined,
+);
 const canReset = $derived(selectedKind !== undefined && canResetShapeParameters(selectedKind, parameterState));
 // The download exports the parts of the chosen section, or the whole solid.
-const sectioned = $derived(selectedKind !== undefined && activeSection(selectedKind, parameterChoices) !== undefined);
+const sectioned = $derived(selectedKind !== undefined && activeSection(selectedKind, requestChoices) !== undefined);
 const separated = $derived(selectedKind !== undefined && partsSeparated(selectedKind, parameterChoices));
+// While no section is chosen, the cut still on screen keeps its placement, apart or together as it was shown, until the whole
+// solid or the next section replaces it: removing a section from a builder's view, together, never shows it apart on the way.
+let shownApart = $state(false);
+$effect.pre(() => {
+  if (sectioned) shownApart = separated && constructionForPreview === undefined;
+});
+const previewSeparated = $derived(sectioned ? separated : shownApart);
 // The model shown for a connector that does not fit is the plain cut, which nobody asked to print; nor is the plain solid shown
 // for the pilot's construction while it gives no section.
 const canDownload = $derived(
   model.status === 'ready' &&
     request?.connectorStatus?.unavailable === undefined &&
-    (request?.pilotDraft === undefined || request.pilotDraft.status === 'valid'),
+    !(builder?.active === true && (!builderGives || request?.sectionLimit !== undefined)),
 );
 const pinsFile = $derived(model.status === 'ready' && model.key === requestKey ? model.artifacts.pinsFile : undefined);
 const trialFile = $derived(model.status === 'ready' && model.key === requestKey ? model.artifacts.trialFile : undefined);
 
-// The pilot's construction is open only in its own mode; any other leaves it, and with it the model's picking.
-const pilotOn = $derived(
-  selectedKind !== undefined &&
-    isBoxSolid(selectedKind) &&
-    isConstructionSolid(selectedKind, parameterChoices) &&
-    activeSection(selectedKind, parameterChoices) === 'through-line',
-);
-// The same construction by a point or at an angle: the segment's field is shared, the other one is M's or the angle's.
-const angleOn = $derived(
-  pilotOn &&
-    selectedKind !== undefined &&
-    isBoxSolid(selectedKind) &&
-    anglePilotActive(boxKeysOf(selectedKind), parameterChoices as never),
-);
-const pilotSelection = $derived(
-  selectedKind === undefined || !pilotOn || !isBoxSolid(selectedKind)
-    ? undefined
-    : throughPointSelection(
-        boxKeysOf(selectedKind),
-        parameterChoices as never,
-        boxContextFrom(selectedKind, request?.values ?? {}, parameterChoices),
-      ),
-);
-// The plane parallel to a face of a cube or a parallelepiped is built the same way, by its face and its position.
-const facePilotOn = $derived(
-  selectedKind !== undefined &&
-    isBoxSolid(selectedKind) &&
-    activeSection(selectedKind, parameterChoices) === 'face-parallel' &&
-    facePilotActive(boxKeysOf(selectedKind), parameterChoices as never),
-);
-// A longitudinal plane through a base diagonal: its diagonal picked on the model.
-const diagonalOn = $derived(
-  selectedKind !== undefined &&
-    isBoxSolid(selectedKind) &&
-    diagonalPilotActive(boxKeysOf(selectedKind), parameterChoices as never),
-);
-// An inclined plane perpendicular to a segment: its segment picked on the model.
-const normalOn = $derived(
-  selectedKind !== undefined && isBoxSolid(selectedKind) && normalPilotActive(boxKeysOf(selectedKind), parameterChoices as never),
-);
-// A triangular prism's longitudinal plane, or a triangular pyramid's plane through its apex, along a median, an altitude, a bisector
-// or a midline, or a pyramid's through a lateral edge: its base element or lateral edge picked on the model.
-const traceOn = $derived(
-  selectedKind !== undefined && isBoxSolid(selectedKind) && tracePilotActive(boxKeysOf(selectedKind), parameterChoices as never),
-);
+// The construction's view is the builder's or the ball's: without its section, it ends.
 $effect.pre(() => {
-  if (!pilotOn && !facePilotOn && !diagonalOn && !normalOn && !traceOn && untrack(() => construction.field) !== undefined) {
+  const field = untrack(() => construction.field);
+  const open =
+    field === 'ball' ? selectedKind === 'ball' && parameterChoices.ballSection === 'horizontal' : builder?.active === true;
+  if (field !== undefined && !open) {
     construction = { field: undefined, pending: undefined, notice: undefined };
   }
 });
@@ -331,237 +446,498 @@ $effect.pre(() => {
   }
   wasSeparated = now;
 });
-// The second parallel plane's valid position, which the construction view draws with the first.
-const secondPlanePercent = $derived.by(() => {
-  const second = selectedKind === undefined ? undefined : sectionKeys[selectedKind]?.secondCut;
-  if (selectedKind === undefined || second === undefined || !secondCutChosen(selectedKind, parameterChoices)) return undefined;
-  return request?.errors[second.offset] === undefined ? request?.values[second.offset] : undefined;
-});
-// A construction that gives no section stays drawn on the assembled solid also with no field open, never an earlier section.
-const drafting = $derived(request?.pilotDraft?.status === 'incomplete' || request?.pilotDraft?.status === 'invalid');
+/** A ball's height handle being dragged: which plane, and its offset as the drag began. */
+let ballDrag = $state.raw<{ readonly index: 0 | 1; readonly start: number } | undefined>();
+const BALL_OFFSET_KEYS = ['ballSectionOffsetPercent', 'ballSectionSecondOffsetPercent'] as const;
 const constructionForPreview = $derived(
-  selectedKind === undefined || !isBoxSolid(selectedKind) || (construction.field === undefined && !drafting)
-    ? undefined
-    : traceOn
-      ? traceView(selectedKind)
-      : normalOn
-        ? construction.field === 'pair'
-          ? pairView(selectedKind)
-          : normalView(selectedKind)
-        : diagonalOn
-          ? diagonalView(selectedKind)
-          : facePilotOn
-            ? {
-                field: construction.field,
-                pending: undefined,
-                draft: faceConstructionDraftOf(parameterChoices[boxKeysOf(selectedKind).Face], request?.pilotDraft),
-                vertexTargets: [],
-                edgeTargets: [],
-                // Every face can be clicked; opposite ones give the same planes, measured from the other side.
-                faceTargets: construction.field === 'face' ? boxTopologyFor(selectedKind, parameterChoices).faceNames : [],
-              }
-            : pilotSelection === undefined
-              ? undefined
-              : angleOn
-                ? angleView(selectedKind, pilotSelection)
-                : {
-                    field: construction.field,
-                    pending: construction.pending,
-                    draft: constructionDraftOf(
-                      boxKeysOf(selectedKind),
-                      pilotSelection,
-                      request?.values ?? {},
-                      request?.pilotDraft,
-                      secondPlanePercent,
-                    ),
-                    ...constructionTargets(construction.field, pilotSelection, construction.pending),
-                  },
+  // The construction view follows the editing alone: never an error, a missing section or a model still being made.
+  builder?.active === true && construction.field === 'builder' ? builderView(builder) : ballEditing ? ballView() : undefined,
 );
 
 /**
- * The view of a longitudinal plane along a line of the base while its base element is chosen: the base vertices, or the base sides,
- * of both bases, an upper one standing for the lower one; the side chosen marked; the trace and the section as the request has them.
+ * The construction view of the ball's planes: the assembled ball faint, its outline as construction lines, each plane's square,
+ * its section from the engine and its height handle, at the offsets the fields hold now, so that a handle, the field, its slider
+ * and the drawing move together; the model follows once the handle is let go. Nothing to pick: the ball has no elements.
  */
-function traceView(kind: BoxSolid) {
-  const keys = boxKeysOf(kind);
-  const context = boxContextFrom(kind, request?.values ?? {}, parameterChoices);
-  const trace = traceSelection(keys, parameterChoices as never, context);
-  const pyramid = context.topology.kind === 'pyramid';
-  const target = traceTargetOf(trace.kind);
-  const field = construction.field;
-  // A prism's upper base stands for the lower one; a pyramid has none, and its lateral edge SV is picked by itself or by V.
-  const copies = (vertex: BoxVertex): BoxVertex[] => (pyramid ? [vertex] : [vertex, `${vertex}1` as BoxVertex]);
-  const sideKeys = ([a, b]: BoxSegment) => {
-    const [upperA, upperB] = [copies(a)[1], copies(b)[1]];
-    return [
-      segmentKey(canonicalSegment([a, b])),
-      ...(upperA === undefined || upperB === undefined ? [] : [segmentKey(canonicalSegment([upperA, upperB]))]),
-    ];
-  };
-  const lateral = (vertex: BoxVertex): BoxSegment => canonicalSegment([PYRAMID_APEX, vertex]);
-  const section = request?.spec?.section;
-  const { connector: _connector, ...plane } = (section ?? {}) as Record<string, unknown>;
-  const point = trace.kind === 'edge-point' && section?.type === 'through-apex' ? section.tracePointPercent : undefined;
-  const lines = [
-    ...(target === 'side' && trace.segment !== undefined
-      ? [{ key: segmentKey(trace.segment), ends: trace.segment, state: 'selected' as const }]
-      : []),
-    ...(target === 'lateral' && trace.vertex !== undefined
-      ? [{ key: segmentKey(lateral(trace.vertex)), ends: lateral(trace.vertex), state: 'in-plane' as const }]
-      : []),
-  ];
+function ballView() {
+  const values = request?.values ?? {};
+  const first = values.ballSectionOffsetPercent;
+  const second = parameterChoices.ballSecondCut ? values.ballSectionSecondOffsetPercent : undefined;
+  const offsets = first === undefined ? [] : second === undefined ? [first] : [first, second];
   return {
-    field,
+    field: 'ball' as const,
     pending: undefined,
     draft: {
-      segment: undefined,
-      // M's base edge, and M on it while the plane is made.
-      pointEdge: trace.kind === 'edge-point' ? trace.segment : undefined,
-      pointEdgeEligible: trace.kind === 'edge-point',
-      percent: point,
-      plane:
-        section?.type === 'longitudinal' || section?.type === 'through-apex' ? (plane as ConstructionDraft['plane']) : undefined,
+      model: { shape: { kind: 'ball' as const }, scale: { longestDimensionMm: values.printSizeMm ?? 80 } },
+      ball: { offsets },
     },
-    lines,
-    vertexTargets: field === 'trace' && target !== 'side' ? trace.vertices.flatMap(copies) : [],
-    edgeTargets:
-      field === 'trace'
-        ? target === 'side'
-          ? trace.segments.flatMap(sideKeys)
-          : target === 'lateral'
-            ? trace.vertices.map((vertex) => segmentKey(lateral(vertex)))
-            : []
-        : field === 'trace-point'
-          ? trace.segments.map((segment) => segmentKey(canonicalSegment(segment)))
-          : [],
-    faceTargets: [],
-  };
-}
-
-/**
- * The view of an inclined plane parallel to a pair of opposite edges while the pair is chosen: every edge may be tapped, which
- * chooses its pair; the pair chosen drawn, and the section as the request has it.
- */
-function pairView(kind: BoxSolid) {
-  const keys = boxKeysOf(kind);
-  const topology = boxTopologyFor(kind, parameterChoices);
-  const chosen = parameterChoices[keys.ParallelEdges];
-  const section = request?.spec?.section;
-  const { connector: _connector, ...plane } = (section ?? {}) as Record<string, unknown>;
-  return {
-    field: construction.field,
-    pending: undefined,
-    draft: {
-      segment: undefined,
-      pointEdge: undefined,
-      pointEdgeEligible: false,
-      percent: undefined,
-      plane: section?.type === 'inclined' ? (plane as ConstructionDraft['plane']) : undefined,
-    },
-    lines: chosen === 'none' ? [] : pairOf(chosen).map((ends) => ({ key: segmentKey(ends), ends, state: 'selected' as const })),
     vertexTargets: [],
-    edgeTargets: construction.field === 'pair' ? topology.edges.map((edge) => segmentKey(canonicalSegment(edge))) : [],
+    edgeTargets: [],
     faceTargets: [],
+    ondrag: dragBallHandle,
   };
 }
 
 /**
- * The view of an inclined plane while the segment it is perpendicular to is chosen: every edge and vertex may be tapped, as any two
- * vertices make a segment; of the diagonals, only the chosen segment is drawn, besides the one a first vertex would make with the
- * vertex under the pointer; and the section as the request has it.
+ * A ball's height handle dragged: its plane's offset field, the slider's and the number's own, follows by the handle's steps of
+ * one percent of r from where the drag began, within the range the engine allows there; the other plane keeps its offset.
  */
-function normalView(kind: BoxSolid) {
-  const keys = boxKeysOf(kind);
-  const topology = boxTopologyFor(kind, parameterChoices);
-  const along = parameterChoices[keys.NormalAlong];
-  const chosen = along === 'none' ? undefined : normalEntries(topology).find(({ key }) => key === along);
-  const section = request?.spec?.section;
-  const { connector: _connector, ...plane } = (section ?? {}) as Record<string, unknown>;
+function dragBallHandle(drag: HandleDrag) {
+  const index = drag.id === 'move' ? 0 : drag.id === 'move-second' ? 1 : undefined;
+  if (index === undefined) return;
+  const key = BALL_OFFSET_KEYS[index];
+  if (drag.phase === 'start') {
+    const start = request?.values[key];
+    ballDrag = start === undefined ? undefined : { index, start };
+    return;
+  }
+  if (drag.phase === 'end') {
+    ballDrag = undefined;
+    return;
+  }
+  if (drag.phase !== 'move' || ballDrag === undefined || ballDrag.index !== index) return;
+  const range = sectionRanges[key];
+  const wanted = ballDrag.start + drag.steps * BALL_STEP_PERCENT;
+  const within = range === undefined || range === null ? wanted : Math.min(range.max, Math.max(range.min, wanted));
+  const text = formatDecimal(Math.round(within * 10) / 10);
+  if (parameterTexts[key] !== text) parameterTexts[key] = text;
+}
+
+/**
+ * One revision of the builder's drawing: the engine's outlines and frame scale of the very construction, solid and scale whose
+ * plane and handles are drawn, so that all of them change in the same frame, whatever model is still being generated under them.
+ * Without a resolution of the current solid, as while a value is typed, the drawing is placed on the model shown.
+ */
+function builderOutlines(): {
+  outlines: readonly (readonly (readonly [number, number, number])[])[];
+  frameScaleMm?: number;
+  model?: ConstructionModel;
+} {
+  if (builderResult === undefined || builderShape === undefined) return { outlines: [] };
   return {
-    field: construction.field,
-    pending: construction.pending,
-    draft: {
-      segment: undefined,
-      pointEdge: undefined,
-      pointEdgeEligible: false,
-      percent: undefined,
-      plane: section?.type === 'inclined' ? (plane as ConstructionDraft['plane']) : undefined,
-    },
-    lines: chosen === undefined ? [] : [{ key: chosen.key, ends: chosen.segment, state: 'selected' as const }],
-    vertexTargets: construction.field === 'normal' ? [...topology.vertices] : [],
-    edgeTargets: construction.field === 'normal' ? topology.edges.map((edge) => segmentKey(canonicalSegment(edge))) : [],
-    faceTargets: [],
+    outlines: builderResult.outlines,
+    ...(builderResult.frameScaleMm === undefined ? {} : { frameScaleMm: builderResult.frameScaleMm }),
+    model: { shape: builderShape, scale: builderScale },
   };
 }
 
 /**
- * The view of a longitudinal plane through a base diagonal while its diagonal is chosen: both bases' diagonals offered, the chosen
- * family's marked, in the plane while it passes through them; a first vertex's opposite one to complete it; and the section as the
- * request has it, drawn with it.
+ * The construction view of a section builder: the plane and its section, the points, the cube's diagonals and the helpers drawn,
+ * the element chosen marked, and every vertex, point, edge, segment and face to pick; while a tool is open, only what it takes.
  */
-function diagonalView(kind: BoxSolid) {
-  const keys = boxKeysOf(kind);
-  const context = boxContextFrom(kind, request?.values ?? {}, parameterChoices);
-  const trace = traceSelection(keys, parameterChoices as never, context);
-  // A pyramid has no upper base, and its plane through the apex always holds the diagonal.
-  const pyramid = context.topology.kind === 'pyramid';
-  const families = diagonalFamilies(trace.segments, !pyramid);
-  const chosen = trace.segment === undefined ? undefined : familyOf(families, trace.segment);
-  const through = pyramid || parameterChoices[keys.TraceThrough];
-  const { pending } = construction;
-  // A quadrilateral's four diagonals are all drawn; a denser base's only the chosen family and, after a first vertex, the
-  // diagonals through it, so that the drawing stays readable.
-  const dense = families.length > 2;
-  const candidates = pending === undefined ? [] : diagonalsThrough(families, pending);
-  const lines = families.flatMap((family) =>
-    copiesOf(family)
-      .filter((ends) => !dense || family === chosen || candidates.some((candidate) => segmentKey(candidate) === segmentKey(ends)))
-      .map((ends) => ({
-        key: segmentKey(ends),
-        ends,
-        state: family !== chosen ? ('candidate' as const) : through ? ('in-plane' as const) : ('selected' as const),
-      })),
+function builderView(state: BuilderState) {
+  if (state.solid.cylinder !== undefined || state.solid.cone !== undefined) return cylinderBuilderView(state);
+  const overlay = builderOverlay(state, builderTools);
+  const { topology } = state.solid;
+  const { tool, helperDraft } = builderTools;
+  const picking = construction.field === 'builder';
+  const selected = state.selected;
+  const selectedKey = selected?.kind === 'segment' ? segmentKey(selected.ends) : undefined;
+  const drawn = state.diagonals.map((ends) => ({
+    key: segmentKey(ends),
+    ends,
+    state: segmentKey(ends) === selectedKey ? ('selected' as const) : ('candidate' as const),
+  }));
+  const segments = overlay.segments.map(({ key, ends, state: shown }) => ({ key, ends, state: shown }));
+  const lines = [
+    ...(selected?.kind === 'segment' && !drawn.some(({ key }) => key === selectedKey)
+      ? [...drawn, { key: segmentKey(selected.ends), ends: selected.ends, state: 'selected' as const }]
+      : drawn),
+    ...segments,
+  ];
+  const edges = topology.edges.map((edge) => segmentKey(canonicalSegment(edge)));
+  const triangle = isTriangleTool(tool);
+  // A triangle's tool takes a face first, then one of its vertices or, for a midline, one of its sides.
+  const faceCorners = helperDraft.face === undefined ? [] : (topology.faces[helperDraft.face] ?? []);
+  const faceSides = faceCorners.map((corner, index) =>
+    segmentKey(canonicalSegment([corner, faceCorners[(index + 1) % faceCorners.length] as BoxVertex])),
   );
-  const partners = pending === undefined ? [] : diagonalPartners(families, pending);
-  const section = request?.spec?.section;
-  const { connector: _connector, ...plane } = (section ?? {}) as Record<string, unknown>;
   return {
-    field: construction.field,
-    pending,
+    field: picking ? ('builder' as const) : undefined,
+    pending: overlay.pending,
     draft: {
-      segment: undefined,
-      pointEdge: undefined,
-      pointEdgeEligible: false,
-      percent: undefined,
-      plane:
-        section?.type === 'longitudinal' || section?.type === 'through-apex' ? (plane as ConstructionDraft['plane']) : undefined,
+      face: triangle ? helperDraft.face : selected?.kind === 'face' ? selected.face : undefined,
+      pointEdge: tool === 'point' ? (builderTools.pointDraft.edge as BoxSegment) : undefined,
+      builder: overlay,
+      ...builderOutlines(),
     },
     lines,
-    vertexTargets: [
-      ...new Set(pending === undefined ? families.flatMap((family) => copiesOf(family).flat()) : [pending, ...partners]),
-    ],
-    edgeTargets: lines.map(({ key }) => key),
-    faceTargets: [],
+    vertexTargets: !picking
+      ? []
+      : triangle
+        ? tool === 'midline'
+          ? []
+          : [...faceCorners]
+        : tool === 'point'
+          ? []
+          : [...topology.vertices],
+    edgeTargets: !picking
+      ? []
+      : triangle
+        ? tool === 'midline'
+          ? faceSides
+          : []
+        : tool === 'diagonal'
+          ? []
+          : tool === 'point'
+            ? edges
+            : [...edges, ...drawn.map(({ key }) => key), ...segments.map(({ key }) => key)],
+    faceTargets: !picking ? [] : triangle ? [...triangleFaces(state.solid)] : tool !== undefined ? [] : [...topology.faceNames],
+    pointTargets: !picking || tool !== undefined ? [] : overlay.points.map(({ id }) => id),
+    selectedPoint: selected?.kind === 'vertex' ? selected.vertex : selected?.kind === 'point' ? selected.id : undefined,
+    ondrag: dragBuilderHandle,
   };
 }
 
 /**
- * The view of a plane at an angle: the segment's picking as by a point; for the angle, the two faces of an edge to choose its
- * reference from, which is highlighted meanwhile.
+ * The construction view of the ball's builder: its guides, O and the points built, the diameters and segments, the plane and its
+ * section from the ball's own section; a tap chooses a point or a segment, and, while a surface point's or a diameter's tool is
+ * open, a point of the sphere; nothing of its mesh.
  */
-function angleView(kind: BoxSolid, selection: ThroughPointSelection) {
-  const { segment } = selection;
-  const topology = boxTopologyFor(kind, parameterChoices);
-  const face = segment === undefined ? undefined : referenceFaceOf(topology, segment, parameterChoices[boxKeysOf(kind).LineFace]);
-  const faces = segment === undefined ? [] : referenceFaces(topology, segment);
-  const choosing = construction.field === 'angle';
+function cylinderBuilderView(state: BuilderState) {
+  const overlay = builderOverlay(state, builderTools);
+  const { tool } = builderTools;
+  const picking = construction.field === 'builder';
+  const segments = overlay.segments.map(({ key, ends, state: shown }) => ({ key, ends, state: shown }));
+  const view = activeView(state);
   return {
-    field: construction.field,
-    pending: construction.pending,
-    draft: angleConstructionDraftOf(segment, face, choosing, request?.pilotDraft, secondPlanePercent),
-    ...constructionTargets(construction.field, selection, construction.pending),
-    ...(choosing ? { faceTargets: faces.length > 1 ? faces : [] } : {}),
+    field: picking ? ('builder' as const) : undefined,
+    pending: undefined,
+    draft: {
+      builder: overlay,
+      ...builderOutlines(),
+    },
+    lines: segments,
+    vertexTargets: [],
+    edgeTargets: !picking || (tool !== undefined && tool !== 'point') ? [] : segments.map(({ key }) => key),
+    faceTargets: [],
+    pointTargets:
+      !picking || (tool !== undefined && tool !== 'chord' && tool !== 'generator' && tool !== 'diameter')
+        ? []
+        : overlay.points.map(({ id }) => id),
+    rimTarget: picking && tool === 'rim',
+    selectedPoint:
+      tool === 'chord' && builderTools.chordDraft.from !== ''
+        ? builderTools.chordDraft.from
+        : view.selected?.kind === 'point'
+          ? view.selected.id
+          : undefined,
+    ondrag: dragBuilderHandle,
   };
+}
+
+/**
+ * A cylinder's point of a base circle, generatrix, diameter or segment made from its tool's draft, or a point's angle changed;
+ * the tool then closes, the helper selected. Made on the section being edited, whose view the change takes.
+ */
+function buildSphereHelper(tools: BuilderTools) {
+  if (builder === undefined) return;
+  const draft = sphereHelperDraftOf(tools);
+  if (draft === undefined) return;
+  if ('error' in draft) {
+    updateBuilder((state) => ({ ...state, notice: draft.error }));
+    return;
+  }
+  const editing = tools.sphereDraft.editing;
+  const view = activeView(builder);
+  const next = editing !== undefined && draft.kind === 'rim' ? editRim(view, editing, draft.azimuth) : addHelper(view, draft);
+  updateBuilder(() => next);
+  const refused = next.notice !== undefined && next.selected?.kind !== 'helper';
+  builderTools = refused ? tools : { ...tools, tool: undefined, sphereDraft: sphereDraftFor(), chordDraft: { from: '', to: '' } };
+}
+
+/** A handle dragged: the plane as the drag began, moved or turned by the whole drag so far. */
+function dragBuilderHandle(drag: HandleDrag) {
+  if (builder === undefined) return;
+  if (drag.phase !== 'move') {
+    // The handles' frame as drawn at the press goes with the drag: the plane turns about the knob's own axis, which the frame
+    // then carries along, so that the knob stays where the plane takes it.
+    dragStart = drag.phase === 'start' ? withHandleFrame(activeView(builder)) : undefined;
+    handleDragging = drag.phase === 'start';
+    return;
+  }
+  const start = dragStart ?? builder;
+  const amount = handleAmount(drag.steps);
+  const axis = start.handleAxis;
+  updateBuilder(() =>
+    drag.id === 'move'
+      ? translate(start, amount)
+      : drag.id === 'move-second'
+        ? translateSecond(start, amount)
+        : drag.id === 'turn' && start.handleAxis !== undefined
+          ? rotate(start, 'turn', amount, turnAxis(start))
+          : rotate(start, drag.id, amount, axis),
+  );
+}
+
+/** A triangle's helper made once its tool has its face and its vertex or side; the tool then closes, the helper selected. */
+function buildHelper(tools: BuilderTools) {
+  const draft = helperDraftOf(tools);
+  if (draft === undefined) {
+    builderTools = tools;
+    return;
+  }
+  if (builder === undefined) return;
+  const next = addHelper(builder, draft);
+  updateBuilder(() => next);
+  const refused = next.notice !== undefined && next.selected?.kind !== 'helper';
+  builderTools = refused ? tools : { ...tools, tool: undefined, helperDraft: initialTools().helperDraft };
+}
+
+/**
+ * A tap on the model for the builder: an element chosen, an edge for a new point, a diagonal's vertices, or a triangle's face
+ * and then its vertex or side for a helper.
+ */
+function pickForBuilder(pick: ConstructionPick) {
+  const { tool, diagonalFirst, helperDraft } = builderTools;
+  if (tool === 'rim') {
+    if (pick.kind !== 'rim') return;
+    const sphereDraft = { ...builderTools.sphereDraft, base: pick.base, azimuth: String(pick.azimuth) };
+    // A new point of a circle is made where it is tapped; one whose angle is being changed is shown first.
+    if (sphereDraft.editing === undefined) buildSphereHelper({ ...builderTools, sphereDraft });
+    else builderTools = { ...builderTools, sphereDraft };
+    return;
+  }
+  if (tool === 'generator' || tool === 'diameter') {
+    if (pick.kind !== 'point') return;
+    buildSphereHelper({ ...builderTools, sphereDraft: { ...builderTools.sphereDraft, through: pick.id } });
+    return;
+  }
+  if (tool === 'chord') {
+    if (pick.kind !== 'point') return;
+    const { from } = builderTools.chordDraft;
+    if (from === '' || from === pick.id) {
+      builderTools = { ...builderTools, chordDraft: { from: from === '' ? pick.id : '', to: '' } };
+      return;
+    }
+    buildSphereHelper({ ...builderTools, chordDraft: { from, to: pick.id } });
+    return;
+  }
+  if (tool === 'point' && (builder?.solid.cylinder !== undefined || builder?.solid.cone !== undefined)) {
+    if (pick.kind === 'helper') {
+      builderTools = { ...builderTools, pointDraft: { ...builderTools.pointDraft, segment: pick.id, reversed: false } };
+    }
+    return;
+  }
+  if (tool === 'point') {
+    if (pick.kind === 'edge') {
+      builderTools = {
+        ...builderTools,
+        pointDraft: { ...builderTools.pointDraft, edge: canonicalSegment(segmentOf(pick.edge)) },
+      };
+    }
+    return;
+  }
+  if (tool === 'diagonal') {
+    if (pick.kind !== 'vertex') return;
+    if (diagonalFirst === undefined || diagonalFirst === pick.vertex) {
+      builderTools = { ...builderTools, diagonalFirst: diagonalFirst === undefined ? pick.vertex : undefined };
+      return;
+    }
+    if (builder === undefined) return;
+    const next = addDiagonal(builder, [diagonalFirst, pick.vertex]);
+    updateBuilder(() => next);
+    builderTools = next.notice === undefined ? { ...builderTools, tool: undefined, diagonalFirst: undefined } : builderTools;
+    return;
+  }
+  if (isTriangleTool(tool)) {
+    if (pick.kind === 'face') {
+      builderTools = { ...builderTools, helperDraft: { face: pick.face, vertex: undefined, side: undefined } };
+    } else if (pick.kind === 'vertex' && tool !== 'midline' && helperDraft.face !== undefined) {
+      buildHelper({ ...builderTools, helperDraft: { ...helperDraft, vertex: pick.vertex } });
+    } else if (pick.kind === 'edge' && tool === 'midline' && helperDraft.face !== undefined) {
+      buildHelper({ ...builderTools, helperDraft: { ...helperDraft, side: segmentOf(pick.edge) } });
+    }
+    return;
+  }
+  updateBuilder((state) =>
+    selectElement(
+      state,
+      pick.kind === 'vertex'
+        ? { kind: 'vertex', vertex: pick.vertex }
+        : pick.kind === 'point'
+          ? { kind: 'point', id: pick.id }
+          : pick.kind === 'helper'
+            ? pick.id === 'axis'
+              ? { kind: 'axis' }
+              : { kind: 'helper', id: pick.id }
+            : pick.kind === 'edge'
+              ? { kind: 'segment', ends: canonicalSegment(segmentOf(pick.edge)) }
+              : pick.kind === 'face'
+                ? { kind: 'face', face: pick.face }
+                : state.selected,
+    ),
+  );
+}
+
+/** What the builder's panel asks for. */
+function onBuilder(event: BuilderEvent) {
+  if (builder === undefined) return;
+  const current = builder;
+  const picking = (on: boolean) => {
+    construction = { field: on ? 'builder' : undefined, pending: undefined, notice: undefined };
+  };
+  switch (event.kind) {
+    case 'start':
+      updateBuilder(startBuilder);
+      picking(true);
+      return;
+    case 'remove-section':
+      updateBuilder(removeSection);
+      builderTools = initialTools();
+      picking(false);
+      return;
+    case 'picking':
+      picking(event.on);
+      if (!event.on) builderTools = { ...builderTools, tool: undefined, diagonalFirst: undefined };
+      return;
+    case 'select': {
+      const element = elementFromKey(current.solid, event.key);
+      if (element !== undefined) updateBuilder((state) => selectElement(state, element));
+      return;
+    }
+    case 'relation':
+      if (current.selected !== undefined) {
+        const element = current.selected;
+        updateBuilder((state) => addCondition(state, event.relation, element));
+      }
+      return;
+    case 'remove-condition':
+      updateBuilder((state) => removeCondition(state, event.id));
+      return;
+    case 'angle':
+      updateBuilder((state) => editAngle(state, event.id, event.text));
+      return;
+    case 'condition-edge': {
+      const [first, second] = event.edge.split('-') as [BoxVertex, BoxVertex];
+      updateBuilder((state) => editConditionEdge(state, event.id, [first, second]));
+      return;
+    }
+    case 'alternative':
+      updateBuilder((state) => chooseAlternative(state, event.index));
+      return;
+    case 'number':
+      updateBuilder((state) => editNumber(state, event.key, event.text));
+      return;
+    case 'add-second':
+      updateBuilder(addSecond);
+      return;
+    case 'remove-second':
+      updateBuilder(removeSecond);
+      return;
+    case 'tool':
+      builderTools = {
+        ...builderTools,
+        tool: event.tool,
+        diagonalFirst: undefined,
+        pointDraft: { ...builderTools.pointDraft, editing: undefined },
+        helperDraft: initialTools().helperDraft,
+        sphereDraft: sphereDraftFor(),
+        chordDraft: { from: '', to: '' },
+      };
+      if (event.tool !== undefined) picking(true);
+      return;
+    case 'point-draft':
+      builderTools = { ...builderTools, pointDraft: { ...builderTools.pointDraft, ...event.draft } };
+      return;
+    case 'point-save': {
+      const { editing, ...draft } = builderTools.pointDraft;
+      const share = pointShare(draft);
+      if ('error' in share) {
+        updateBuilder((state) => ({ ...state, notice: share.error }));
+        return;
+      }
+      updateBuilder((state) => (editing === undefined ? addPoint(state, draft) : editPoint(state, editing, draft)));
+      builderTools = { ...builderTools, tool: undefined };
+      return;
+    }
+    case 'point-edit': {
+      const point = current.points.find((entry) => entry.id === event.id);
+      if (point === undefined) return;
+      const { edge, mode, first, second, segment, reversed } = point;
+      builderTools = {
+        ...builderTools,
+        tool: 'point',
+        pointDraft: {
+          editing: point.id,
+          edge: edge ?? builderTools.pointDraft.edge,
+          mode,
+          first: first === undefined ? '1' : formatDecimal(first),
+          second: second === undefined ? '2' : formatDecimal(second),
+          segment,
+          reversed,
+        },
+      };
+      picking(true);
+      return;
+    }
+    case 'point-remove':
+      updateBuilder((state) => removePoint(state, event.id));
+      return;
+    case 'helper-face':
+      builderTools = { ...builderTools, helperDraft: { face: event.face, vertex: undefined, side: undefined } };
+      return;
+    case 'helper-end': {
+      const [first, second] = event.end.split('-') as [BoxVertex, BoxVertex | undefined];
+      builderTools = {
+        ...builderTools,
+        helperDraft: {
+          ...builderTools.helperDraft,
+          ...(second === undefined ? { vertex: first } : { side: [first, second] as const }),
+        },
+      };
+      return;
+    }
+    case 'helper-build':
+      buildHelper(builderTools);
+      return;
+    case 'height':
+      updateBuilder((state) => addHelper(state, { kind: 'height' }));
+      builderTools = { ...builderTools, tool: undefined };
+      return;
+    case 'helper-remove':
+      updateBuilder((state) => removeHelper(state, event.id));
+      return;
+    case 'sphere-draft':
+      builderTools = { ...builderTools, sphereDraft: { ...builderTools.sphereDraft, ...event.draft } };
+      return;
+    case 'sphere-build':
+    case 'chord-build':
+      buildSphereHelper(builderTools);
+      return;
+    case 'chord-draft':
+      builderTools = { ...builderTools, chordDraft: { ...builderTools.chordDraft, ...event.draft } };
+      return;
+    case 'helper-edit': {
+      const helper = current.helpers.find((entry) => entry.id === event.id);
+      if (helper?.kind !== 'rim') return;
+      builderTools = {
+        ...builderTools,
+        tool: 'rim',
+        sphereDraft: {
+          editing: helper.id,
+          azimuth: formatDecimal(helper.azimuth),
+          through: '',
+          base: helper.base,
+        },
+      };
+      picking(true);
+      return;
+    }
+    case 'linked-add':
+      updateWholeBuilder(addLinkedSection);
+      picking(true);
+      return;
+    case 'linked-remove':
+      updateWholeBuilder(removeLinkedSection);
+      return;
+    case 'linked-edit':
+      updateWholeBuilder((state) => editSection(state, event.index));
+      return;
+    case 'linked-third':
+      updateWholeBuilder((state) => setClosingSection(state, event.on));
+      return;
+  }
 }
 
 function openConstruction(field: ConstructionField | undefined) {
@@ -574,193 +950,14 @@ function openConstruction(field: ConstructionField | undefined) {
  */
 function chooseShape(shape: string) {
   selectedShape = shape;
+  builderTools = initialTools();
   openConstruction(undefined);
   controls?.collapseGroups();
 }
 
-function choosePilot(choice: PilotChoice) {
-  if (selectedKind === undefined) return;
-  if (choice.kind === 'angle-side') {
-    switchAngleSide(selectedKind);
-    return;
-  }
-  applyState(applyPilotChoice(selectedKind, parameterState, request?.values ?? {}, choice));
-  construction = { ...construction, pending: undefined, notice: undefined };
-}
-
-/**
- * The switch to the other plane at the angle, made whole or not at all: checked first by the same request the geometry is built
- * from, refused with the reason while the plane in effect stays; once made, the previous state is kept until the new model is
- * built, and restored if it cannot be. One switch at a time: a click while one is pending does nothing.
- */
-function switchAngleSide(kind: ShapeKind) {
-  if (angleSwitch !== undefined) return;
-  const options = { exact: parameterExact, tiltModes, connectorScale: lastConnectorScale, connectorEdits };
-  const refusal = angleSideRefusal(kind, parameterTexts, parameterChoices, options);
-  if (refusal !== undefined) {
-    construction = { ...construction, notice: `Інше положення перерізу не підходить: ${refusal} Залишено поточний переріз.` };
-    return;
-  }
-  const previous = parameterState;
-  const next = applyPilotChoice(kind, previous, request?.values ?? {}, { kind: 'angle-side' });
-  if (next === previous) return;
-  applyState(next);
-  construction = { ...construction, pending: undefined, notice: undefined };
-  angleSwitch = { key: request?.key, previous };
-}
-
-$effect.pre(() => {
-  const pending = angleSwitch;
-  if (pending === undefined) return;
-  // Anything else changed meanwhile: that is the state now, the switch with it.
-  if (requestKey !== pending.key || (model.status === 'ready' && model.key === pending.key)) {
-    angleSwitch = undefined;
-    return;
-  }
-  if (model.status === 'error') {
-    untrack(() => applyState(pending.previous));
-    angleSwitch = undefined;
-    construction = {
-      ...untrack(() => construction),
-      notice: 'Не вдалося побудувати інше положення перерізу, тому повернено попередній переріз.',
-    };
-  }
-});
-
-/**
- * A tap on the model in the construction view: for the segment, an edge, or a vertex and then a second one of a common face, the
- * same vertex again letting it go; for M, an edge. As choosing it from the list does. A vertex that makes no segment with the
- * first is refused, said why, and the first stays.
- */
+/** A tap on the model in the construction view: the builder's, while its picking is on. */
 function pickOnModel(pick: ConstructionPick) {
-  const { field, pending } = construction;
-  if (field === 'normal') {
-    pickNormal(pick);
-    return;
-  }
-  if (field === 'trace') {
-    if (pick.kind === 'vertex') choosePilot({ kind: 'trace-vertex', vertex: pick.vertex });
-    if (pick.kind === 'edge') {
-      const [first, second] = segmentOf(pick.edge);
-      // A pyramid's lateral edge SV stands for its vertex V in the base.
-      if (first === PYRAMID_APEX || second === PYRAMID_APEX) {
-        choosePilot({ kind: 'trace-vertex', vertex: first === PYRAMID_APEX ? second : first });
-      } else {
-        choosePilot({ kind: 'trace-side', segment: [first, second] });
-      }
-    }
-    return;
-  }
-  if (field === 'trace-point') {
-    if (pick.kind === 'edge') choosePilot({ kind: 'trace-side', segment: segmentOf(pick.edge) });
-    return;
-  }
-  if (field === 'pair') {
-    if (pick.kind === 'edge') choosePilot({ kind: 'pair', segment: segmentOf(pick.edge) });
-    return;
-  }
-  if (field === 'diagonal' && selectedKind !== undefined && isBoxSolid(selectedKind)) {
-    pickDiagonal(selectedKind, pick);
-    return;
-  }
-  if (pick.kind === 'face') {
-    if (field === 'face') choosePilot({ kind: 'face', face: pick.face });
-    if (field === 'angle') choosePilot({ kind: 'angle-face', face: pick.face });
-    return;
-  }
-  if (field === 'point') {
-    if (pick.kind === 'edge') choosePilot({ kind: 'point-edge', edge: segmentOf(pick.edge) });
-    return;
-  }
-  if (pick.kind === 'edge') {
-    choosePilot({ kind: 'segment', segment: segmentOf(pick.edge) });
-    return;
-  }
-  const segments = pilotSelection?.segments ?? [];
-  if (pending === undefined) {
-    construction =
-      eligibleSecondVertices(segments, pick.vertex).length > 0
-        ? { ...construction, pending: pick.vertex, notice: undefined }
-        : { ...construction, notice: `Через вершину ${vertexName(pick.vertex)} немає відрізка для перерізу.` };
-    return;
-  }
-  if (pick.vertex === pending) {
-    construction = { ...construction, pending: undefined, notice: undefined };
-    return;
-  }
-  if (eligibleSecondVertices(segments, pending).includes(pick.vertex)) {
-    choosePilot({ kind: 'segment', segment: [pending, pick.vertex] });
-    return;
-  }
-  const [first, second] = [vertexName(pending), vertexName(pick.vertex)];
-  construction = {
-    ...construction,
-    notice: `${first} і ${second} не лежать в одній грані, тож відрізок ${first}${second} не підходить. Оберіть підсвічену вершину.`,
-  };
-}
-
-/** A tap while the segment a plane is perpendicular to is chosen: an edge, or any two vertices, the same one again letting it go. */
-function pickNormal(pick: ConstructionPick) {
-  if (pick.kind === 'edge') {
-    choosePilot({ kind: 'normal', segment: segmentOf(pick.edge) });
-    return;
-  }
-  if (pick.kind !== 'vertex') return;
-  const { pending } = construction;
-  if (pending === undefined || pending === pick.vertex) {
-    construction = { ...construction, pending: pending === undefined ? pick.vertex : undefined, notice: undefined };
-    return;
-  }
-  choosePilot({ kind: 'normal', segment: [pending, pick.vertex] });
-}
-
-/**
- * A tap while a base diagonal is chosen: a diagonal of either base, or a vertex and then the opposite one of the same base, the same
- * vertex again letting it go; any other vertex is refused with the reason, and the first stays.
- */
-function pickDiagonal(kind: BoxSolid, pick: ConstructionPick) {
-  const keys = boxKeysOf(kind);
-  const context = boxContextFrom(kind, request?.values ?? {}, parameterChoices);
-  const families = diagonalFamilies(
-    traceSelection(keys, parameterChoices as never, context).segments,
-    context.topology.kind !== 'pyramid',
-  );
-  if (pick.kind === 'edge') {
-    choosePilot({ kind: 'diagonal', segment: segmentOf(pick.edge) });
-    return;
-  }
-  if (pick.kind !== 'vertex') return;
-  const { pending } = construction;
-  // A pyramid's apex, or any vertex no diagonal of a base passes through: not one to start or finish a diagonal from.
-  if (diagonalPartners(families, pick.vertex).length === 0) {
-    construction = {
-      ...construction,
-      notice: `Через ${vertexName(pick.vertex)} не проходить жодна діагональ основи. Оберіть підсвічену вершину.`,
-    };
-    return;
-  }
-  if (pending === undefined) {
-    construction = { ...construction, pending: pick.vertex, notice: undefined };
-    return;
-  }
-  if (pick.vertex === pending) {
-    construction = { ...construction, pending: undefined, notice: undefined };
-    return;
-  }
-  if (diagonalPartners(families, pending).includes(pick.vertex)) {
-    choosePilot({ kind: 'diagonal', segment: [pending, pick.vertex] });
-    return;
-  }
-  const [first, second] = [vertexName(pending), vertexName(pick.vertex)];
-  const upper = (vertex: BoxVertex) => vertex.endsWith('1');
-  construction = {
-    ...construction,
-    notice:
-      (upper(pending) === upper(pick.vertex)
-        ? `${first} і ${second} — сусідні вершини основи, тож ${first}${second} — її сторона, а не діагональ. `
-        : `${first} і ${second} лежать у різних основах, тож ${first}${second} — не діагональ основи. `) +
-      'Оберіть підсвічену вершину.',
-  };
+  if (construction.field === 'builder') pickForBuilder(pick);
 }
 
 function withStoredPrintSize() {
@@ -780,6 +977,11 @@ $effect(() => {
  */
 function resetParameters() {
   if (selectedKind === undefined) return;
+  if (builderKind !== undefined) {
+    updateBuilder((state) => initialBuilder(state.solid));
+    builderTools = initialTools();
+    openConstruction(undefined);
+  }
   applyState(resetShapeParameters(selectedKind, parameterState));
 }
 
@@ -812,6 +1014,19 @@ function runPanelAction(action: PanelAction) {
     if (trialFile !== undefined) saveFile(trialFile.bytes, trialFile.fileName, THREE_MF_MEDIA_TYPE);
     return;
   }
+  if (action === 'add-section' || action === 'remove-section') {
+    if (selectedKind !== 'ball') return;
+    const adding = action === 'add-section';
+    // A new section starts through the centre, at an offset of 0; removing it takes the second plane too.
+    applyState({
+      ...parameterState,
+      texts: adding ? { ...parameterState.texts, ballSectionOffsetPercent: '0' } : parameterState.texts,
+      choices: { ...parameterState.choices, ballSection: adding ? 'horizontal' : 'none', ballSecondCut: false },
+    });
+    // As a builder's section starts in its editing on the model, so does the ball's; removing it ends that.
+    openConstruction(adding ? 'ball' : undefined);
+    return;
+  }
   if (action === 'add-second-cut' || action === 'remove-second-cut') {
     if (selectedKind === undefined) return;
     applyState(
@@ -821,28 +1036,8 @@ function runPanelAction(action: PanelAction) {
     );
     return;
   }
-  if (action === 'linked-alternative') {
-    applyState(switchLinkedAlternative(parameterState));
-    return;
-  }
-  if (action === 'linked-axial') {
-    applyState(linkedAxial(parameterState));
-    return;
-  }
-  if (action === 'axial-section') {
-    if (selectedKind !== undefined) applyState(axialAxisParallel(selectedKind, parameterState));
-    return;
-  }
-  if (action === 'trace-through') {
-    if (selectedKind !== undefined) applyState(traceThrough(selectedKind, parameterState));
-    return;
-  }
-  if (action === 'height-foot') {
-    if (selectedKind !== undefined) applyState(throughHeightFoot(selectedKind, parameterState, request?.values ?? {}));
-    return;
-  }
-  if (action === 'normal-manual') {
-    if (selectedKind !== undefined) applyState(normalAlongManual(selectedKind, parameterState));
+  if (action === 'edit-on-model' || action === 'edit-done') {
+    if (selectedKind === 'ball') openConstruction(action === 'edit-on-model' ? 'ball' : undefined);
     return;
   }
   if (action === 'reset-magnet-allowances') {
@@ -856,7 +1051,7 @@ function runPanelAction(action: PanelAction) {
 // A section plate turned on with a connector that cannot pass through it gets none instead, and says so while that lasts.
 $effect.pre(() => {
   if (selectedKind === undefined) return;
-  const next = plateConnectorFallback(selectedKind, parameterState);
+  const next = plateConnectorFallback(selectedKind, parameterState, requestChoices);
   if (next !== undefined) {
     untrack(() => applyState(next));
     plateNotice = PLATE_TWIST_NOTICE;
@@ -864,46 +1059,19 @@ $effect.pre(() => {
   }
   const keys = sectionKeys[selectedKind];
   const stillNone = keys !== undefined && parameterChoices[keys.connector] === 'none';
-  if (!plateChosen(selectedKind, parameterChoices) || !stillNone) plateNotice = undefined;
-});
-
-// The first plane through a cone's apex takes a valid angle for the cone it finds; after that nothing changes on its own.
-$effect.pre(() => {
-  const next = startApexSection(parameterState, request?.values ?? {});
-  if (next !== undefined) untrack(() => applyState(next));
-});
-
-// The first planes through a cylinder's shared generatrix take the angles of its generatrices 120° apart; then they keep theirs.
-$effect.pre(() => {
-  const next = startLinkedSection(parameterState, request?.values ?? {});
-  if (next !== undefined) untrack(() => applyState(next));
-});
-
-// A box's plane through a line keeps only choices that lead to a usable plane of the solid, all replaced together; each new
-// line starts at a usable angle, and a point on a new edge at a usable position.
-$effect.pre(() => {
-  if (selectedKind === undefined) return;
-  const values = request?.values ?? {};
-  const settled = settleBoxChoices(selectedKind, parameterState, values);
-  if (settled !== undefined) {
-    untrack(() => applyState(settled));
-    return;
-  }
-  const next =
-    startLineAngle(selectedKind, parameterState, values) ??
-    startPoint(selectedKind, parameterState, values) ??
-    startTracePoint(selectedKind, parameterState, values) ??
-    followTrace(selectedKind, parameterState, values) ??
-    followNormal(selectedKind, parameterState, values);
-  if (next !== undefined) untrack(() => applyState(next));
+  if (!plateChosen(selectedKind, requestChoices) || !stillNone) plateNotice = undefined;
 });
 
 let latestRequest = 0;
+// The retry the model on screen was built for: a retry builds the same request again.
+let builtAttempt = 0;
 
 $effect(() => {
   void attempt;
   const kind = selectedKind;
   const key = requestKey;
+  // While a plane is dragged only its fast preview follows; the model is generated once it is let go.
+  const dragging = ballDrag !== undefined || handleDragging;
   // One snapshot: the files record the settings of the very request whose specification they were generated from.
   const snapshot = untrack(() => request);
   const spec = snapshot?.spec;
@@ -922,7 +1090,12 @@ $effect(() => {
     model = { status: 'invalid', stale };
     return;
   }
+  // The model of this very request is on screen already, as when a handle is pressed and let go without a move: nothing to build.
+  const shown = untrack(() => model);
+  if (shown.status === 'ready' && shown.key === key && builtAttempt === attempt) return;
+  builtAttempt = attempt;
   model = { status: 'generating', stale };
+  if (dragging) return;
   const timer = setTimeout(
     () => {
       buildModel(spec, settingsInput).then(
@@ -997,19 +1170,17 @@ function downloadPrintFile() {
         onroundedit={commitRoundEdit}
         onactivefield={(key) => (activeField = key)}
         onconstruction={openConstruction}
-        onpilotchoice={choosePilot}
         oncancelpending={() => (construction = { ...construction, pending: undefined })}
+        onbuilder={onBuilder}
       />
     </div>
     <div class="preview-area">
       <PreviewPanel
         shapeName={selectedShapeName}
         {model}
-        {separated}
-        {invalidFields}
-        onfocusfield={(key) => controls?.focusField(key)}
-        onretry={() => (attempt += 1)}
-        highlight={previewHighlightOf(panel, activeField)}
+        separated={previewSeparated}
+        {problems}
+        {consequence}
         construction={constructionForPreview}
         onconstructionpick={pickOnModel}
         {theme}

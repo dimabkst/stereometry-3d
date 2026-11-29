@@ -1,16 +1,17 @@
 <script lang="ts">
 import { LINKED_PREVIEW_COLORS } from '@diploma-3d/engine';
-import type { LinkedDiagram, LinkedPoint } from '../model/parameters.ts';
-import type { LinkedElement } from '../shapes.ts';
+
+/** A point of the base circle seen from above, the radius 1. */
+type LinkedPoint = { readonly x: number; readonly y: number };
+
+/** The shared generatrix's point A, the first plane's B and the second's C, and whether the closing plane BC is there. */
+type LinkedDiagram = { readonly a: LinkedPoint; readonly b: LinkedPoint; readonly c: LinkedPoint; readonly third: boolean };
 
 let {
   diagram,
-  active = [],
 }: {
   /** The construction to draw; undefined while it is not valid, when the last valid one stays. */
   diagram: LinkedDiagram | undefined;
-  /** What the control being used changes: drawn stronger, the rest receding. */
-  active?: readonly LinkedElement[];
 } = $props();
 
 // A requested value that gives no section changes nothing: the last valid construction stays drawn.
@@ -27,7 +28,6 @@ const labelAt = ({ x, y }: LinkedPoint) => {
   return { x: (x / norm) * 1.24, y: (-y / norm) * 1.24 };
 };
 
-const emphasis = (element: LinkedElement) => (active.length === 0 ? undefined : active.includes(element) ? 'active' : 'receding');
 // The same colours as the preview: the first, second and third plane; the shared generatrix in the outlines' colour.
 const [first, second, third] = LINKED_PREVIEW_COLORS.planes;
 </script>
@@ -45,20 +45,15 @@ const [first, second, third] = LINKED_PREVIEW_COLORS.planes;
       {@const b = at(shown.b)}
       {@const c = at(shown.c)}
       {#if shown.third}
-        <line class={['chord', 'third', emphasis('BC')]} x1={b.x} y1={b.y} x2={c.x} y2={c.y} />
+        <line class="chord third" x1={b.x} y1={b.y} x2={c.x} y2={c.y} />
       {/if}
-      <line class={['chord', 'first', emphasis('AB')]} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
-      <line class={['chord', 'second', emphasis('AC')]} x1={a.x} y1={a.y} x2={c.x} y2={c.y} />
-      {#if shown.alternative !== undefined && active.includes('alternative')}
-        {@const other = at(shown.alternative)}
-        <line class="chord second alternative" x1={a.x} y1={a.y} x2={other.x} y2={other.y} />
-        <circle class="point second alternative" cx={other.x} cy={other.y} r="0.05" />
-      {/if}
+      <line class="chord first" x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
+      <line class="chord second" x1={a.x} y1={a.y} x2={c.x} y2={c.y} />
       {#each [['A', shown.a, 'shared'], ['B', shown.b, 'first'], ['C', shown.c, 'second']] as const as [name, point, tone] (name)}
         {@const place = at(point)}
         {@const label = labelAt(point)}
-        <circle class={['point', tone, emphasis(name)]} cx={place.x} cy={place.y} r="0.055" />
-        <text class={['label', emphasis(name)]} x={label.x} y={label.y}>{name}</text>
+        <circle class={['point', tone]} cx={place.x} cy={place.y} r="0.055" />
+        <text class="label" x={label.x} y={label.y}>{name}</text>
       {/each}
     {/if}
   </svg>
@@ -142,27 +137,6 @@ const [first, second, third] = LINKED_PREVIEW_COLORS.planes;
     transition: opacity 200ms;
   }
 
-  .active.chord {
-    stroke-width: 4.5px;
-  }
-
-  .active.point {
-    stroke: var(--color-text);
-    stroke-width: 1.5px;
-    vector-effect: non-scaling-stroke;
-  }
-
-  .receding {
-    opacity: 0.35;
-  }
-
-  .alternative {
-    opacity: 0.7;
-  }
-
-  .alternative.chord {
-    stroke-dasharray: 4 4;
-  }
 
   @media (prefers-reduced-motion: reduce) {
     .chord,

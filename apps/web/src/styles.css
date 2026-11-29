@@ -148,12 +148,14 @@ a:hover {
   background: var(--color-accent);
 }
 
+/* Transitions off rather than shortened: a duration alone, with the initial transition-property all, made every property of
+   every element a transition, an SVG circle's cx and cy too, which each move of a dragged knob restarted from where it began. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     scroll-behavior: auto;
-    transition-duration: 0.01ms;
+    transition: none;
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
   }

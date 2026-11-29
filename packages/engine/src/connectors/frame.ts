@@ -743,6 +743,18 @@ function axisParallelAxes({ height, offset: d }: { height: number; offset: numbe
   return { n, u, v: cross(u, n), toward: dot(n, [cos, sin, 0]), w: [cos, sin, 0] as Vec3 };
 }
 
+/**
+ * A cone's plane parallel to its axis SO and not through S, as a cylinder's: its base-plane line moved along w, swept along SO; see
+ * `axisParallelAxes`. Read off the faces like the cone's other planes, its entrance uphill along SO, at +u.
+ */
+export function coneAxisParallelSection(shape: ConeShape, scale: PhysicalScale, cut: AxisParallelCut): ConeObliqueSection {
+  const dimensions = roundDimensionsMm(shape, scale);
+  const { n, u, v, toward } = axisParallelAxes(dimensions, cut.offsetDirectionDeg);
+  const offset = sectionOffsetMm(cut.offsetPercent, dimensions.radius) * toward;
+  const section = facetedSection(conePolyhedron(dimensions), { n, u, v }, offset, dimensions.radius);
+  return { ...section, type: 'cone-oblique', anchor: section.frame.origin, throughApex: false };
+}
+
 /** A cylinder's plane parallel to its axis, as built; see `AxisParallelCylinderSection`. */
 export function axisParallelCylinderSection(
   shape: CylinderShape,
@@ -804,10 +816,11 @@ export function clippedPolygon(polygon: readonly Vec3[], normal: Vec3, offset: n
 /**
  * How far a plane parallel to the axis may move its base-plane line from the base's centre along this direction, in percent of
  * the radius: the rule of a vertical cut, measured along the plane's normal, where each part reaches (n·w) times as far as the
- * line moves. Every horizontal section is the base polygon moved along the axis's lean, so the parts reach as far along n as the
- * base polygon reaches along w; the polygon is centrally symmetric, so the range is ±this. Zero for a solid too small.
+ * line moves. Every horizontal section of a cylinder is the base polygon moved along the axis's lean, and a cone's apex lies on
+ * the axis, n·S = n·O, so the parts reach as far along n as the base polygon reaches along w; the polygon is centrally
+ * symmetric, so the range is ±this. Zero for a solid too small.
  */
-export function axisParallelOffsetLimitPercent(shape: CylinderShape, scale: PhysicalScale, directionDeg: number): number {
+export function axisParallelOffsetLimitPercent(shape: RoundShape, scale: PhysicalScale, directionDeg: number): number {
   const dimensions = roundDimensionsMm(shape, scale);
   const { toward, w } = axisParallelAxes(dimensions, directionDeg);
   const reach = Math.max(...basePolygon(dimensions.radius).map(([x, y]) => x * w[0] + y * w[1]));
@@ -861,7 +874,7 @@ function coneCut(shape: ConeShape, scale: PhysicalScale, cut: PlaneCut): ConeCut
   if (typeof cut !== 'number' && 'first' in cut) return pairedSection(shape, scale, cut, (first) => coneCut(shape, scale, first));
   if (typeof cut === 'number') return coneSection(shape, scale, cut);
   if ('box' in cut) throw new GeometryError('Only a cube or parallelepiped takes this section.');
-  if ('offsetDirectionDeg' in cut) throw new GeometryError('A cone offers no plane parallel to its axis but the vertical one.');
+  if ('offsetDirectionDeg' in cut) return coneAxisParallelSection(shape, scale, cut);
   if ('linked' in cut) throw new GeometryError('Only a cylinder takes planes through a shared generatrix.');
   return 'offsetPercent' in cut ? coneVerticalSection(shape, scale, cut.offsetPercent) : coneObliqueSection(shape, scale, cut);
 }
@@ -898,6 +911,9 @@ export function planeOfSection(section: SolidSection): { readonly normal: Vec3; 
 }
 
 /** How far the whole solid reaches along a direction: its polyhedron's least and greatest n·x. */
+/** The round solid's extent along a normal, of its polygonal solid as it is cut: what a second plane's percentage is of. */
+export const roundExtentAlong = (shape: RoundShape, scale: PhysicalScale, n: Vec3): FrameExtent => extentAlong(shape, scale, n);
+
 function extentAlong(shape: RoundShape, scale: PhysicalScale, n: Vec3): FrameExtent {
   const dimensions = roundDimensionsMm(shape, scale);
   const { vertices } = shape.kind === 'cone' ? conePolyhedron(dimensions) : cylinderPolyhedron(dimensions);
@@ -1471,12 +1487,10 @@ const planeCutOf = (section: Section): PlaneCut => {
     }
     case 'parallel-to-bases':
       return section.positionPercent;
-    case 'face-parallel':
-    case 'longitudinal':
-    case 'through-apex':
-    case 'through-line':
     case 'inclined':
       throw new GeometryError('A section of a solid with named vertices has no plane of a round solid.');
+    case 'construction':
+      throw new GeometryError('A construction is cut as the section its planes resolve to.');
   }
 };
 

@@ -1,32 +1,29 @@
 <script lang="ts">
 import type { BoxLikeShape, GeneratedModel, VertexLabel } from '@diploma-3d/engine';
-import type { Section } from '@diploma-3d/schema';
 import { vertexName } from '../model/box.ts';
-import { type ModelState, visibleArtifacts } from '../model/modelState.ts';
-import type { ParameterKey } from '../model/parameters.ts';
-import type { Theme } from '../model/theme.ts';
 import {
   type ConstructionDraft,
   type ConstructionPick,
   type ConstructionView,
   constructionGeometry,
-} from '../model/throughPoint.ts';
-import { formatSize, type PreviewHighlight } from '../shapes.ts';
+} from '../model/constructionView.ts';
+import { type ModelState, visibleArtifacts } from '../model/modelState.ts';
+import type { Theme } from '../model/theme.ts';
+import { formatSize } from '../shapes.ts';
 import Button from './Button.svelte';
 import ModelViewer from './ModelViewer.svelte';
-import SectionCompass from './SectionCompass.svelte';
+import ProblemPanel, { type Problem } from './ProblemPanel.svelte';
 import StatusBadge from './StatusBadge.svelte';
 
 let {
   shapeName,
   model,
   separated,
-  invalidFields,
-  onfocusfield,
-  onretry,
-  highlight,
+  problems,
+  consequence,
   construction,
   onconstructionpick,
+
   theme,
 }: {
   shapeName: string;
@@ -37,11 +34,9 @@ let {
    */
   separated: boolean;
   /** The fields that keep the model from updating, in panel order. */
-  invalidFields: readonly { readonly key: ParameterKey; readonly label: string }[];
-  onfocusfield: (key: ParameterKey) => void;
-  onretry: () => void;
-  /** What the control in use changes, by material and by vertex name as the model has it, such as A1. */
-  highlight?: PreviewHighlight | undefined;
+  /** Every current problem, in the panel over the preview's corner; see `ProblemPanel`. */
+  problems: readonly Problem[];
+  consequence: string | undefined;
   /**
    * The construction being edited, or one that gives no section: the assembled solid is shown for it, translucent, whatever the
    * separation switch says, which is kept for afterwards; see `ConstructionView`. Its geometry is drawn on the model on screen.
@@ -52,25 +47,11 @@ let {
   theme: Theme;
 } = $props();
 
-// The labels are shown as a textbook writes them, A₁ for A1; so are the highlighted ones.
-const shownHighlight = $derived(
-  highlight === undefined
-    ? undefined
-    : {
-        materials: highlight.materials,
-        labels: highlight.labels.map((name) => vertexName(name as Parameters<typeof vertexName>[0])),
-      },
-);
-
 let modelViewer = $state<ModelViewer>();
 
 // Keyed by the GLB bytes so that events of a replaced preview cannot mark the current one as loaded or failed.
 let loadedGlb = $state.raw<Uint8Array<ArrayBuffer>>();
 let failedGlb = $state.raw<Uint8Array<ArrayBuffer>>();
-
-// The section of the model on screen: replaced together with its parts, once they have loaded.
-let shownSection = $state.raw<Section | undefined>();
-let cameraDirection = $state.raw({ theta: 0, phi: 0 });
 
 const artifacts = $derived(visibleArtifacts(model));
 // Picking works on the original assembled solid: while constructing, the parts come together, and go apart again afterwards.
@@ -83,12 +64,14 @@ const labels = $derived<readonly VertexLabel[]>(
     (apart && artifacts?.separatedPreviewGlb !== undefined ? artifacts?.separatedVertexLabels : artifacts?.vertexLabels) ?? []
   ).map((label) => ({ ...label, name: vertexName(label.name as Parameters<typeof vertexName>[0]) })),
 );
-// The model whose preview is on screen, which the construction's lines are drawn from, so that both always match.
+// The model whose preview is on screen. The construction is drawn on its own revision's solid and scale, every part of it
+// together, whatever model is still being generated; only a draft without one is placed on the model shown.
 let shownModel = $state.raw<GeneratedModel>();
 const constructionView = $derived.by((): ConstructionView | undefined => {
   if (construction === undefined || shownModel === undefined) return undefined;
   const { draft, ...view } = construction;
-  const geometry = constructionGeometry(shownModel.spec.shape as BoxLikeShape, shownModel.spec.scale, draft);
+  const { shape, scale } = draft.model ?? { shape: shownModel.spec.shape as BoxLikeShape, scale: shownModel.spec.scale };
+  const geometry = constructionGeometry(shape, scale, draft);
   return geometry === undefined ? undefined : { ...view, geometry };
 });
 // The parts of the shown model: two of a single cut, three between two parallel planes.
@@ -103,7 +86,6 @@ const previewStatus = $derived(
 $effect.pre(() => {
   if (glb === undefined) {
     loadedGlb = undefined;
-    shownSection = undefined;
   }
 });
 
@@ -121,7 +103,6 @@ function showModel(shown: Uint8Array<ArrayBuffer>) {
   const next = modelsByGlb.get(shown);
   if (next === undefined || next === shownModel) return;
   shownModel = next;
-  shownSection = next.spec.section;
 }
 
 function showLoaded(loaded: Uint8Array<ArrayBuffer>) {
@@ -152,24 +133,22 @@ const assembled = $derived(shownArtifacts?.model.section !== undefined);
           bind:this={modelViewer}
           {glb}
           viewKey={artifacts?.model.kind ?? ''}
+          sameModel={artifacts !== undefined && artifacts.model === shownModel}
           alt={`Інтерактивна 3D-модель: ${shapeName.toLowerCase()}${artifacts?.model.section === undefined ? '' : partCount === 3 ? ', три частини перерізу' : ', дві частини перерізу'}`}
           {labels}
-          highlight={shownHighlight}
           construction={constructionView}
           onconstructionpick={(pick) => onconstructionpick?.(pick)}
           onshow={showModel}
           onload={showLoaded}
           onerror={(failed) => (failedGlb = failed)}
-          oncamerachange={(direction) => (cameraDirection = direction)}
           {theme}
         />
       </div>
     {/if}
-    {#if shownSection?.type === 'oblique' || shownSection?.type === 'oblique-apex' || (shownSection?.type === 'inclined' && shownSection.normalAlong === undefined)}
-      <SectionCompass directionDeg={shownSection.directionDeg} camera={cameraDirection} />
-    {/if}
 
-    {#if (previewStatus === 'generating' || previewStatus === 'loading') && showsPreview}
+    {#if (model.status === 'invalid' || model.status === 'error') && showsPreview}
+      <div class="viewport-badge" role="status"><StatusBadge label="Показано останню правильну модель" /></div>
+    {:else if (previewStatus === 'generating' || previewStatus === 'loading') && showsPreview}
       <div class="viewport-badge" role="status"><StatusBadge label="Оновлення…" /></div>
     {:else if previewStatus === 'generating'}
       <div class="viewport-status" role="status">
@@ -180,25 +159,10 @@ const assembled = $derived(shownArtifacts?.model.section !== undefined);
       <div class="viewport-status" role="status">
         <strong>Завантаження 3D-перегляду…</strong>
       </div>
-    {:else if model.status === 'invalid'}
-      <div class="viewport-status error" role="alert">
-        <strong>Модель не оновлено</strong>
-        {#if invalidFields.length > 0}
-          <span>Виправте значення:</span>
-          <div class="status-actions">
-            {#each invalidFields as field (field.key)}
-              <Button variant="secondary" onclick={() => onfocusfield(field.key)}>{field.label}</Button>
-            {/each}
-          </div>
-        {:else}
-          <span>Виправте параметри фігури, щоб створити нову модель.</span>
-        {/if}
-      </div>
-    {:else if model.status === 'error'}
-      <div class="viewport-status error" role="alert">
-        <strong>Не вдалося створити модель</strong>
-        <span>{model.message}</span>
-        <div class="status-actions"><Button variant="secondary" onclick={onretry}>Спробувати ще раз</Button></div>
+    {:else if (model.status === 'invalid' || model.status === 'error') && glb === undefined}
+      <div class="viewport-status" role="status">
+        <strong>Моделі ще немає</strong>
+        <span>Що завадило її створити, сказано в куті перегляду.</span>
       </div>
     {:else if previewStatus === 'failed'}
       <div class="viewport-status error" role="alert">
@@ -206,6 +170,7 @@ const assembled = $derived(shownArtifacts?.model.section !== undefined);
         <span>Модель створено, і файл 3MF можна завантажити. Перевірте, чи браузер підтримує WebGL.</span>
       </div>
     {/if}
+    <ProblemPanel {problems} {consequence} />
   </div>
   <div class="preview-footer">
     <p class={['dimensions', { outdated: model.status !== 'ready' }]}>{assembled ? 'Габарити в зборі' : 'Габарити'}: {formatSize(size)}</p>
@@ -309,22 +274,12 @@ const assembled = $derived(shownArtifacts?.model.section !== undefined);
     font-weight: 400;
   }
 
-  .viewport-status.error strong {
-    color: var(--color-error);
-  }
 
   .viewport-status span {
     color: var(--color-text-muted);
     font-size: var(--text-small);
   }
 
-  .status-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: var(--space-2);
-    margin-top: var(--space-3);
-  }
 
   .preview-footer {
     display: flex;

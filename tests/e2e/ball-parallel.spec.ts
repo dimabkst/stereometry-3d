@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, type Page, test } from '@playwright/test';
 import { readThreeMf, readThreeMfPart } from '../../packages/engine/src/export/three-mf.test-helper.ts';
-import { collectErrors, openAllSections, openSection, previewViewport, shapeSelect } from './helpers.ts';
+import { collectErrors, openAllSections, previewViewport, shapeSelect, startBuilder } from './helpers.ts';
 
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
 const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
@@ -23,8 +23,7 @@ test('a ball takes a second parallel cut, downloads three parts, and goes back t
   await page.goto('/');
   await shapeSelect(page).selectOption({ label: 'Куля' });
   await openAllSections(page);
-  await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Горизонтальний' });
+  await startBuilder(page);
   await openAllSections(page);
   await entry(page, 'Зміщення від центра').fill('-30');
   await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
@@ -41,7 +40,7 @@ test('a ball takes a second parallel cut, downloads three parts, and goes back t
   // Planes too close: the second field says so, and nothing is offered for download.
   await entry(page, 'Другий переріз: зміщення від центра').fill('-20');
   await expect(page.getByText(/Перерізи надто близько/)).toBeVisible();
-  await expect(partsButton(page)).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Завантажити (частини · )?3MF$/ })).toBeDisabled();
   await page.getByRole('button', { name: 'Прибрати другий переріз', exact: true }).click();
   await expect(entry(page, 'Зміщення від центра')).toHaveValue('-30');
   const two = await download(page);

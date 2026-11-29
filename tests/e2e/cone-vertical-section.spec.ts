@@ -4,6 +4,7 @@ import { readThreeMf } from '../../packages/engine/src/export/three-mf.test-help
 import { findMeshDefects, type MeshMeasurements, measureMesh } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  coneCut,
   dimensionsLine,
   type ModelViewerElement,
   modelViewer,
@@ -26,7 +27,7 @@ async function chooseCut(page: Page): Promise<void> {
   await shapeSelect(page).selectOption({ label: 'Конус' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Вертикальний' });
+  await coneCut(page, 'Вертикальний');
   await openAllSections(page);
 }
 
@@ -64,13 +65,8 @@ test('cone: a vertical section starts axial, gives two equal halves standing on 
   const errors = collectErrors(page);
   await chooseCut(page);
   await expectReady(page);
-  expect(await entry(page, 'Тип перерізу').locator('option').allTextContents()).toEqual([
-    'Без перерізу',
-    'Паралельно основі',
-    'Вертикальний',
-    'Похилий',
-    'Через вершину',
-  ]);
+  // Since stage 8 the cone has its section builder, no list of section types.
+  await expect(entry(page, 'Тип перерізу')).toHaveCount(0);
   await expect(entry(page, OFFSET)).toHaveValue('0');
   const { names, objects } = await download(page);
   expect(names).toEqual(['cone-part-1', 'cone-part-2']);
@@ -90,19 +86,21 @@ test('cone: a vertical section starts axial, gives two equal halves standing on 
   expect(errors).toEqual([]);
 });
 
-test('its offset moves in steps of 5 up to ±80 %, and a typed value stays within the same bounds', async ({ page }) => {
+test('its offset moves in steps of 5 over the radius; beyond ±80 % a print limit is said beside the builder', async ({
+  page,
+}) => {
   await chooseCut(page);
   await expectReady(page);
   await page.getByRole('button', { name: `${OFFSET}: збільшити`, exact: true }).click();
   await expect(entry(page, OFFSET)).toHaveValue('5');
   await slider(page, OFFSET).focus();
   await page.keyboard.press('End');
-  await expect(entry(page, OFFSET)).toHaveValue('80');
+  await expect(entry(page, OFFSET)).toHaveValue('100');
   await page.keyboard.press('Home');
-  await expect(entry(page, OFFSET)).toHaveValue('-80');
+  await expect(entry(page, OFFSET)).toHaveValue('-100');
   await entry(page, OFFSET).fill('81');
-  await expect(page.getByText(/від -80 % до 80 %/)).toBeVisible();
-  await expect(partsButton(page)).toBeDisabled();
+  await expect(page.locator('#cone-builder-limit')).toContainText(/від -80 % до 80 %/);
+  await expect(page.getByRole('button', { name: /^Завантажити (частини · )?3MF$/ })).toBeDisabled();
   await entry(page, OFFSET).fill('-12,5');
   await expectReady(page);
 });
@@ -185,8 +183,8 @@ test('a new maximum dimension keeps the percentage; a reset restores 0 and keeps
   await expect(entry(page, OFFSET)).toHaveValue('25');
   await page.getByRole('button', { name: 'Скинути параметри фігури' }).click();
   await expect(entry(page, 'Найбільший габарит')).toHaveValue('160');
-  await expect(entry(page, 'Тип перерізу')).toHaveValue('none');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Вертикальний' });
+  await expect(page.getByRole('button', { name: 'Додати переріз', exact: true })).toBeVisible();
+  await coneCut(page, 'Вертикальний');
   await openAllSections(page);
   await expect(entry(page, OFFSET)).toHaveValue('0');
 });

@@ -370,24 +370,19 @@ test.describe('desktop workspace at 1366 × 768', () => {
     await fitButton(page).click();
     await expect(openGroups).toHaveText([/^Основа/, /^Нахил/]);
 
-    // A section's own group starts collapsed too, the others stay as they are. Its construction picks on the model until
-    // the group is collapsed, which keeps the choice.
+    // A section's own group starts collapsed too, the others stay as they are. Its builder picks on the model until the group is
+    // collapsed, which keeps the section.
     const overlay = previewViewport(page).locator('svg.overlay');
     await openSection(page, 'Переріз');
-    await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно грані' });
+    await sidebar(page).getByRole('button', { name: 'Додати переріз', exact: true }).click();
     await expect(parameterSection(page, 'Кріплення')).toHaveCount(1);
     await expect(openGroups).toHaveText([/^Основа/, /^Нахил/, /^Переріз/]);
-    await sidebar(page)
-      .getByRole('button', { name: /^Грань/ })
-      .click();
     await expect(overlay).toHaveCount(1);
     await parameterSection(page, 'Переріз').locator('summary').click();
     await expect(overlay).toHaveCount(0);
-    await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('паралельно грані');
+    await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('один переріз');
     await openSection(page, 'Переріз');
-    await sidebar(page)
-      .getByRole('button', { name: /^Грань/ })
-      .click();
+    await sidebar(page).getByRole('button', { name: 'Обирати на моделі', exact: true }).click();
     await expect(overlay).toHaveCount(1);
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
 
@@ -408,8 +403,9 @@ test.describe('desktop workspace at 1366 × 768', () => {
     await expect(openGroups).toHaveCount(0);
     await openSection(page, 'Основа');
     await expect(entry(page, 'Тип основи')).toHaveValue('trapezoid');
+    await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('один переріз');
     await openSection(page, 'Переріз');
-    await expect(entry(page, 'Тип перерізу')).toHaveValue('face-parallel');
+    await expect(sidebar(page).getByRole('button', { name: 'Обирати на моделі', exact: true })).toBeVisible();
     await expect(overlay).toHaveCount(0);
 
     expect(errors).toEqual([]);

@@ -1,8 +1,14 @@
-import { dovetailProfileMm, planDovetail, planRoundConnectors, roundDimensionsMm } from '@diploma-3d/engine';
+import {
+  ballSection,
+  dovetailProfileMm,
+  obliqueCylinderSection,
+  planDovetail,
+  planRoundConnectors,
+  roundDimensionsMm,
+  verticalCylinderSection,
+} from '@diploma-3d/engine';
 import { describe, expect, it } from 'vitest';
 import {
-  ballConnectorScale,
-  coneConnectorScale,
   connectorScaleOf,
   connectorUnits,
   cylinderConnectorScale,
@@ -29,7 +35,7 @@ const scaleOf = (printSizeMm: number, cylinderHeightRatio = 2, cylinderOffsetRat
 
 describe('connector settings in millimetres', () => {
   it('takes the radius as the engine builds the cylinder, and needs every value for it', () => {
-    expect(scaleOf(80)).toEqual({ longestDimensionMm: 80, radiusMm: 40, heightMm: 80 });
+    expect(scaleOf(80)).toEqual({ longestDimensionMm: 80, radiusMm: 40, heightMm: 80, spanMm: undefined });
     expect(scaleOf(80, 8).radiusMm).toBeCloseTo(10, 12);
     expect(scaleOf(80, 2, 1).radiusMm).toBeCloseTo(
       roundDimensionsMm({ kind: 'cylinder', heightRatio: 2, offsetRatio: 1 }, { longestDimensionMm: 80 }).radius,
@@ -78,17 +84,28 @@ describe('connector settings in millimetres', () => {
     expect(storedValue(4, plug.cylinderRoundDepth)).toBe(1);
   });
 
-  it('takes a vertical section’s length and spacing from its height', () => {
+  it('takes a vertical section’s length and spacing from its span, the engine’s, the height of the cut', () => {
     // A flat cylinder, r = 40 mm and H = 20 mm: 50 % is 10 mm along the height, not 40 mm along a diameter.
     const flat = scaleOf(80, 0.5);
+    const values = { printSizeMm: 80, cylinderHeightRatio: 0.5, cylinderOffsetRatio: 0 };
+    const verticalScale = connectorScaleOf('cylinder', values, undefined, undefined, { type: 'vertical', offsetPercent: 25 });
+    if (verticalScale === undefined) throw new Error('Expected a scale');
     const parallel = connectorUnits(flat, 'plug');
-    const vertical = connectorUnits(flat, 'plug', 'vertical');
+    const vertical = connectorUnits(verticalScale, 'plug');
     expect(parallel.cylinderDovetailLengthPercent).toBe(0.8);
     expect(parallel.cylinderRoundSpacingPercent).toBe(0.4);
     expect(vertical.cylinderDovetailLengthPercent).toBe(0.2);
     expect(vertical.cylinderRoundSpacingPercent).toBe(0.1);
     // The size scales every one with the model.
-    const [small, large] = [scaleOf(60), scaleOf(120)].map((scale) => connectorUnits(scale, 'plug', 'vertical'));
+    const [small, large] = [60, 120].map((printSizeMm) =>
+      connectorUnits(
+        connectorScaleOf('cylinder', { ...values, printSizeMm }, undefined, undefined, {
+          type: 'vertical',
+          offsetPercent: 25,
+        }) as NonNullable<typeof verticalScale>,
+        'plug',
+      ),
+    );
     for (const key of scaledKeys) expect(large?.[key]).toBeCloseTo(2 * (small?.[key] ?? 0), 12);
     // The same settings give the engine's dimensions.
     const shape = { kind: 'cylinder', heightRatio: 0.5, offsetRatio: 0 } as const;
@@ -178,127 +195,33 @@ describe('connector settings in millimetres', () => {
   });
 });
 
-describe('connector settings on an oblique plane', () => {
-  const plane = {
-    cylinderObliquePositionPercent: 50,
-    cylinderObliqueInclinationDeg: 30,
-    cylinderObliqueDirectionDeg: 0,
-  };
-  const withPlane = (printSizeMm: number, previous?: Parameters<typeof cylinderConnectorScale>[1]) =>
-    cylinderConnectorScale({ printSizeMm, cylinderHeightRatio: 2, cylinderOffsetRatio: 0, ...plane }, previous);
+describe('the span of the section to join', () => {
+  const cylinder = { printSizeMm: 80, cylinderHeightRatio: 2, cylinderOffsetRatio: 0.5 };
+  const shape = { kind: 'cylinder', heightRatio: 2, offsetRatio: 0.5 } as const;
+  const scale = { longestDimensionMm: 80 };
 
-  it('measures lengths on the actual section’s span, which scales with M', () => {
-    const scale = withPlane(80);
-    if (scale === undefined) throw new Error('Expected a scale');
-    expect(scale.obliqueSpanMm).toBeCloseTo(160 / Math.sqrt(3), 1);
-    const units = connectorUnits(scale, 'plug', 'oblique');
-    expect(units.cylinderDovetailLengthPercent).toBeCloseTo((scale.obliqueSpanMm as number) / 100, 12);
-    expect(units.cylinderRoundSpacingPercent).toBeCloseTo((scale.obliqueSpanMm as number) / 200, 12);
-    expect(units.cylinderRoundDiameter).toBeCloseTo(5, 12);
-    expect(withPlane(160)?.obliqueSpanMm).toBeCloseTo(2 * (scale.obliqueSpanMm as number), 1);
-  });
-
-  it('keeps the last span while the plane is being corrected, and ignores it for the other cuts', () => {
-    const last = withPlane(80);
-    const scale = cylinderConnectorScale({ printSizeMm: 80, cylinderHeightRatio: 2, cylinderOffsetRatio: 0 }, last);
-    expect(scale?.obliqueSpanMm).toBe(last?.obliqueSpanMm);
-    const { cylinderObliquePositionPercent: _, ...withoutPosition } = plane;
-    expect(
-      cylinderConnectorScale({ printSizeMm: 80, cylinderHeightRatio: 2, cylinderOffsetRatio: 0, ...withoutPosition }, last)
-        ?.obliqueSpanMm,
-    ).toBe(last?.obliqueSpanMm);
-    const units = connectorUnits(scale as NonNullable<typeof scale>, 'plug');
-    expect(units.cylinderDovetailLengthPercent).toBeCloseTo(0.8, 12);
-    expect(connectorUnits(scale as NonNullable<typeof scale>, 'plug', 'vertical').cylinderDovetailLengthPercent).toBeCloseTo(
-      0.8,
-      12,
-    );
-  });
-});
-
-describe('connector settings on a ball', () => {
-  it('measures lengths on the actual section, narrower off the centre, and the profile and pins on M', () => {
-    const [central, off] = [0, 50].map((ballSectionOffsetPercent) =>
-      ballConnectorScale({ printSizeMm: 80, ballSectionOffsetPercent }),
-    );
-    expect(central?.radiusMm).toBe(40);
-    expect(Math.abs((central?.horizontalSpanMm as number) - 80)).toBeLessThan(0.1);
-    expect(Math.abs((off?.horizontalSpanMm as number) - 40 * Math.sqrt(3))).toBeLessThan(0.2);
-    const units = connectorUnits(off as NonNullable<typeof off>, 'plug', 'horizontal');
-    expect(units.ballDovetailLengthPercent).toBeCloseTo((off?.horizontalSpanMm as number) / 100, 12);
-    expect(units.ballRoundSpacingPercent).toBeCloseTo((off?.horizontalSpanMm as number) / 200, 12);
-    expect(units.ballRoundDiameter).toBe(5);
-    expect(connectorUnits(off as NonNullable<typeof off>, 'dowel', 'horizontal').ballRoundDepth).toBe(8);
-  });
-
-  it('keeps the last span for a plane beyond the limit, and has nothing without a size', () => {
-    const last = ballConnectorScale({ printSizeMm: 80, ballSectionOffsetPercent: 25 });
-    expect(ballConnectorScale({ printSizeMm: 80, ballSectionOffsetPercent: 95 }, last)?.horizontalSpanMm).toBe(
-      last?.horizontalSpanMm,
-    );
-    expect(ballConnectorScale({ printSizeMm: 80 }, last)?.horizontalSpanMm).toBe(last?.horizontalSpanMm);
-    expect(ballConnectorScale({})).toBeUndefined();
-    expect(connectorScaleOf('ball', { printSizeMm: 80 })?.radiusMm).toBe(40);
-  });
-});
-
-describe('connector settings on a cone', () => {
-  const values = { printSizeMm: 80, coneHeightRatio: 2, coneOffsetRatio: 0 };
-
-  it('measures lengths on the actual section, which narrows towards the apex, and the profile and pins on M', () => {
-    const [low, high] = [20, 60].map((coneSectionPercent) => coneConnectorScale({ ...values, coneSectionPercent }));
-    expect(low?.parallelSpanMm).toBeCloseTo(64, 9);
-    expect(high?.parallelSpanMm).toBeCloseTo(32, 9);
-    const [lowUnits, highUnits] = [low, high].map((scale) => connectorUnits(scale as NonNullable<typeof scale>, 'plug'));
-    expect(lowUnits?.coneDovetailLengthPercent).toBeCloseTo(0.64, 9);
-    expect(highUnits?.coneRoundSpacingPercent).toBeCloseTo(0.16, 9);
-    expect(lowUnits?.coneRoundDiameter).toBe(5);
-    expect(highUnits?.coneRoundDiameter).toBe(5);
-    expect(highUnits?.coneDovetailSize).toBe(2);
-    expect(connectorUnits(high as NonNullable<typeof high>, 'dowel').coneRoundDepth).toBe(8);
-  });
-
-  it('keeps the last span while the position is being corrected, and needs the solid’s values', () => {
-    const last = coneConnectorScale({ ...values, coneSectionPercent: 60 });
-    expect(coneConnectorScale(values, last)?.parallelSpanMm).toBe(last?.parallelSpanMm);
-    expect(coneConnectorScale({ printSizeMm: 80 })).toBeUndefined();
-    expect(connectorScaleOf('cone', values)?.radiusMm).toBe(40);
-    expect(connectorScaleOf('prism', values)).toBeUndefined();
-  });
-
-  it('measures a vertical cut on the actual section’s height, which falls with the distance from the axis', () => {
-    const [axial, off] = [0, 50].map((coneSectionOffsetPercent) => coneConnectorScale({ ...values, coneSectionOffsetPercent }));
-    expect(axial?.verticalSpanMm).toBeCloseTo(80, 9);
-    expect(off?.verticalSpanMm).toBeCloseTo(40, 1);
-    const units = connectorUnits(off as NonNullable<typeof off>, 'plug', 'vertical');
-    expect(units.coneDovetailLengthPercent).toBeCloseTo((off?.verticalSpanMm as number) / 100, 12);
-    expect(units.coneRoundSpacingPercent).toBeCloseTo((off?.verticalSpanMm as number) / 200, 12);
-    expect(units.coneRoundDiameter).toBe(5);
-    // Beyond the limit there is no usable section: the last span stays, nothing is computed from it.
-    expect(coneConnectorScale({ ...values, coneSectionOffsetPercent: 100 }, off)?.verticalSpanMm).toBe(off?.verticalSpanMm);
-    expect(coneConnectorScale(values, off)?.verticalSpanMm).toBe(off?.verticalSpanMm);
-    // A cylinder's stays its height.
-    expect(connectorUnits(scaleOf(80), 'plug', 'vertical').cylinderDovetailLengthPercent).toBeCloseTo(0.8, 12);
-  });
-
-  it('measures an oblique cut, also through the apex, on its actual section, and keeps the last span of an invalid one', () => {
-    const through = { ...values, coneObliquePositionPercent: 50, coneObliqueInclinationDeg: 15, coneObliqueDirectionDeg: 0 };
-    const oblique = coneConnectorScale(through);
-    expect(oblique?.obliqueSpanMm).toBeGreaterThan(40);
-    expect(connectorUnits(oblique as NonNullable<typeof oblique>, 'plug', 'oblique').coneRoundSpacingPercent).toBeCloseTo(
-      (oblique?.obliqueSpanMm as number) / 200,
-      12,
-    );
-    const apex = coneConnectorScale({ ...values, coneApexInclinationDeg: 90, coneApexDirectionDeg: 0 });
-    expect(apex?.apexSpanMm).toBeCloseTo(80, 9);
-    expect(connectorUnits(apex as NonNullable<typeof apex>, 'plug', 'oblique-apex').coneDovetailLengthPercent).toBeCloseTo(
-      0.8,
+  it('is the engine’s own section’s, whatever plane the builder resolved, and scales with M', () => {
+    const oblique = { type: 'oblique', positionPercent: 40, inclinationDeg: 30, directionDeg: 70 } as const;
+    expect(connectorScaleOf('cylinder', cylinder, undefined, undefined, oblique)?.spanMm).toBeCloseTo(
+      obliqueCylinderSection(shape, scale, oblique).span,
       9,
     );
-    // At 45° the plane only touches the cone: nothing to measure.
-    expect(coneConnectorScale({ ...values, coneApexInclinationDeg: 45, coneApexDirectionDeg: 0 }, apex)?.apexSpanMm).toBe(
-      apex?.apexSpanMm,
-    );
+    expect(
+      connectorScaleOf('cylinder', cylinder, undefined, undefined, { type: 'vertical', offsetPercent: -20 })?.spanMm,
+    ).toBeCloseTo(verticalCylinderSection(shape, scale, -20).span, 9);
+    const twice = connectorScaleOf('cylinder', { ...cylinder, printSizeMm: 160 }, undefined, undefined, oblique)?.spanMm;
+    // Within the polygon's own faceting, which follows an absolute tolerance in millimetres.
+    expect((twice as number) / (2 * obliqueCylinderSection(shape, scale, oblique).span)).toBeCloseTo(1, 3);
+    expect(
+      connectorScaleOf('ball', { printSizeMm: 80 }, undefined, undefined, { type: 'horizontal', offsetPercent: 50 })?.spanMm,
+    ).toBeCloseTo(ballSection(scale, 50).span, 9);
+  });
+
+  it('keeps the last span for a plane the solid does not take, and needs the solid’s values', () => {
+    const previous = connectorScaleOf('cylinder', cylinder, undefined, undefined, { type: 'vertical', offsetPercent: 0 });
+    const beyond = connectorScaleOf('cylinder', cylinder, previous, undefined, { type: 'vertical', offsetPercent: 99.9 });
+    expect(beyond?.spanMm).toBe(previous?.spanMm);
+    expect(connectorScaleOf('cylinder', { printSizeMm: 80, cylinderHeightRatio: 2 })).toBeUndefined();
   });
 
   it('rounds a plane’s angles inwards, keeps exact ends of an interval too narrow for that, and never reverses them', () => {

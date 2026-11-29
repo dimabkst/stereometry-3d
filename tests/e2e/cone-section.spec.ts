@@ -11,6 +11,7 @@ import {
 } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  coneCut,
   dimensionsLine,
   type ModelViewerElement,
   modelViewer,
@@ -33,7 +34,7 @@ async function chooseCut(page: Page): Promise<void> {
   await shapeSelect(page).selectOption({ label: 'Конус' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно основі' });
+  await coneCut(page, 'Паралельно основі');
   await openAllSections(page);
 }
 
@@ -71,10 +72,10 @@ test('cone: a section parallel to the base gives a frustum on its base and a sma
   const errors = collectErrors(page);
   await chooseCut(page);
   await expectReady(page);
-  const options = await entry(page, 'Тип перерізу').locator('option').allTextContents();
-  expect(options).toEqual(['Без перерізу', 'Паралельно основі', 'Вертикальний', 'Похилий', 'Через вершину']);
+  // Since stage 8 the cone has its section builder, no list of section types.
+  await expect(entry(page, 'Тип перерізу')).toHaveCount(0);
   await expect(entry(page, POSITION)).toHaveValue('50');
-  await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('паралельно основі');
+  await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('один переріз');
   const { names, objects, meshes } = await download(page);
   expect(names).toEqual(['cone-lower-part', 'cone-upper-part']);
   const [lower, upper] = objects as [MeshMeasurements, MeshMeasurements];
@@ -90,19 +91,21 @@ test('cone: a section parallel to the base gives a frustum on its base and a sma
   expect(errors).toEqual([]);
 });
 
-test('its position moves in steps of 5 within 10–90 %, and a typed value stays within the same bounds', async ({ page }) => {
+test('its position moves in steps of 5 over the height; outside 10–90 % a print limit is said beside the builder', async ({
+  page,
+}) => {
   await chooseCut(page);
   await expectReady(page);
   await page.getByRole('button', { name: `${POSITION}: збільшити`, exact: true }).click();
   await expect(entry(page, POSITION)).toHaveValue('55');
   await slider(page, POSITION).focus();
   await page.keyboard.press('End');
-  await expect(entry(page, POSITION)).toHaveValue('90');
+  await expect(entry(page, POSITION)).toHaveValue('100');
   await page.keyboard.press('Home');
-  await expect(entry(page, POSITION)).toHaveValue('10');
+  await expect(entry(page, POSITION)).toHaveValue('0');
   await entry(page, POSITION).fill('9');
-  await expect(page.getByText('Допустимі значення — від 10 % до 90 %.')).toBeVisible();
-  await expect(partsButton(page)).toBeDisabled();
+  await expect(page.locator('#cone-builder-limit')).toContainText('від 10 % до 90 %');
+  await expect(page.getByRole('button', { name: /^Завантажити (частини · )?3MF$/ })).toBeDisabled();
   await entry(page, POSITION).fill('37,5');
   await expectReady(page);
   const { objects } = await download(page);
@@ -189,8 +192,8 @@ test('a new maximum dimension scales the parts together, and a reset keeps it', 
   expect(large[1]?.size[2]).toBeCloseTo(2 * (small[1]?.size[2] ?? 0), 1);
   await page.getByRole('button', { name: 'Скинути параметри фігури' }).click();
   await expect(entry(page, 'Найбільший габарит')).toHaveValue('160');
-  await expect(entry(page, 'Тип перерізу')).toHaveValue('none');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно основі' });
+  await expect(page.getByRole('button', { name: 'Додати переріз', exact: true })).toBeVisible();
+  await coneCut(page, 'Паралельно основі');
   await openAllSections(page);
   await expect(entry(page, POSITION)).toHaveValue('50');
 });
@@ -239,8 +242,9 @@ test('selecting the cut turns neither the cone nor the camera', async ({ page })
       return { theta, phi };
     });
   const direction = await orbit();
-  for (const label of ['Паралельно основі', 'Без перерізу', 'Паралельно основі']) {
-    await entry(page, 'Тип перерізу').selectOption({ label });
+  // The section by its builder: added, removed, added again.
+  for (const label of ['Додати переріз', 'Прибрати переріз', 'Додати переріз']) {
+    await page.getByRole('button', { name: label, exact: true }).click();
     await openAllSections(page);
     await page.waitForTimeout(250);
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
@@ -260,11 +264,11 @@ test('the cone keeps its own section settings, apart from the cylinder’s', asy
   await shapeSelect(page).selectOption({ label: 'Циліндр' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await expect(entry(page, 'Тип перерізу')).toHaveValue('none');
-  await expect(entry(page, 'Тип перерізу').locator('option')).toHaveCount(5);
+  // The cylinder has its own builder, with no section yet; the cone's builder keeps its plane.
+  await expect(entry(page, 'Тип перерізу')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Додати переріз', exact: true })).toBeVisible();
   await shapeSelect(page).selectOption({ label: 'Конус' });
   await openAllSections(page);
-  await expect(entry(page, 'Тип перерізу')).toHaveValue('parallel-to-bases');
   await expect(entry(page, POSITION)).toHaveValue('30');
 });
 

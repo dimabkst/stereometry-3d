@@ -255,7 +255,7 @@ describe('prism over a configurable triangle', () => {
   it('shares the angle limits of the parallelogram and defaults to an equilateral triangle', () => {
     expect(BASE_ANGLE_LIMITS).toEqual({ min: 15, max: 165 });
     expect(DEFAULT_TRIANGLE_BASE).toEqual({ baseSideRatio: 1, baseAngleDeg: 60 });
-    expect(PRISM_BASE_TYPES).toEqual(['regular', 'triangle', 'trapezoid']);
+    expect(PRISM_BASE_TYPES).toContain('triangle');
   });
 
   it.each([
@@ -464,8 +464,10 @@ describe('pyramid bases and apex position', () => {
     trapezoid: { baseType: 'trapezoid', parallelSideRatio: 0.5, baseHeightRatio: 0.375, baseShiftRatio: -0.25 },
   } as const;
 
-  it('offers the regular polygon, triangle, parallelogram and trapezoid', () => {
-    expect(PYRAMID_BASE_TYPES).toEqual(['regular', 'triangle', 'parallelogram', 'trapezoid']);
+  it('offers the regular polygon, triangle, rectangle, rhombus, parallelogram and trapezoid, as prisms do', () => {
+    const types = ['regular', 'triangle', 'rectangle', 'rhombus', 'parallelogram', 'trapezoid'];
+    expect(PYRAMID_BASE_TYPES).toEqual(types);
+    expect(PRISM_BASE_TYPES).toEqual(types);
     expect(DEFAULT_PARALLELOGRAM_BASE).toEqual({ baseSideRatio: 1, baseAngleDeg: 60 });
   });
 
@@ -781,16 +783,16 @@ describe('plane sections', () => {
   });
 
   it('offers parallel sections for the cylinder and the cone, and a plane through an apex for the cone alone', () => {
-    const box = ['face-parallel', 'longitudinal', 'through-line', 'inclined'];
+    const box = ['inclined', 'construction'];
     expect(SECTIONS_BY_SHAPE).toEqual({
       cube: box,
       cuboid: box,
       parallelepiped: box,
       prism: box,
-      pyramid: ['face-parallel', 'through-apex', 'through-line', 'inclined'],
-      tetrahedron: ['face-parallel', 'through-apex', 'through-line', 'inclined'],
-      cylinder: ['parallel-to-bases', 'vertical', 'oblique', 'axis-parallel', 'shared-generatrix'],
-      cone: ['parallel-to-bases', 'vertical', 'oblique', 'oblique-apex'],
+      pyramid: box,
+      tetrahedron: box,
+      cylinder: ['parallel-to-bases', 'vertical', 'oblique', 'axis-parallel', 'shared-generatrix', 'construction'],
+      cone: ['parallel-to-bases', 'vertical', 'oblique', 'oblique-apex', 'axis-parallel', 'construction'],
       ball: ['horizontal'],
     });
     const shape = { kind: 'cone', heightRatio: 2 };
@@ -970,19 +972,11 @@ describe('plug and dowel connectors', () => {
   });
 });
 
-describe('the sections of a cube and the parallelepipeds', () => {
+describe('the sections of a solid with named vertices', () => {
   const parse = (section: Record<string, unknown>, shape: Record<string, unknown> = { kind: 'cube' }) =>
     modelSpecSchema.safeParse({ shape, scale: { longestDimensionMm: 80 }, section });
 
-  it('start from the lower base, through the middle, and keep positions within 10–90 % of the extent', () => {
-    // Without a face, the lower base, which the engine takes for whatever base the solid has.
-    expect(parse({ type: 'face-parallel' }).data?.section).toEqual({ type: 'face-parallel', positionPercent: 50 });
-    expect(parse({ type: 'longitudinal' }).data?.section).toEqual({
-      type: 'longitudinal',
-      trace: 'angle',
-      traceAngleDeg: 0,
-      positionPercent: 50,
-    });
+  it('take any inclined plane through the middle by default, its positions within 10–90 % of the extent', () => {
     expect(parse({ type: 'inclined' }).data?.section).toEqual({
       type: 'inclined',
       inclinationDeg: 45,
@@ -990,62 +984,20 @@ describe('the sections of a cube and the parallelepipeds', () => {
       positionPercent: 50,
     });
     for (const positionPercent of [9.9, 90.1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(parse({ type: 'face-parallel', positionPercent }).success).toBe(false);
-      expect(parse({ type: 'face-parallel', secondPositionPercent: positionPercent }).success).toBe(false);
+      expect(parse({ type: 'inclined', positionPercent }).success).toBe(false);
+      expect(parse({ type: 'inclined', secondPositionPercent: positionPercent }).success).toBe(false);
     }
-    expect(parse({ type: 'face-parallel', face: 'ABCE' }).success).toBe(false);
     expect(parse({ type: 'inclined', inclinationDeg: 90.5 }).success).toBe(false);
-    expect(parse({ type: 'inclined', normalAlong: ['A', 'A'] }).success).toBe(false);
-    expect(parse({ type: 'longitudinal', traceAngleDeg: 181 }).success).toBe(false);
+    expect(parse({ type: 'inclined', directionDeg: 360.5 }).success).toBe(false);
   });
 
-  it('take a line of the chosen face, and the angle or the point their method needs', () => {
-    const line = { type: 'through-line', face: 'ABCD', line: ['A', 'C'], method: 'angle', angleDeg: 60 };
-    expect(parse(line).success).toBe(true);
-    // A diagonal of another face, and no line at all.
-    expect(parse({ ...line, line: ['A', 'B1'] }).success).toBe(false);
-    expect(parse({ ...line, line: ['A', 'C1'] }).success).toBe(false);
-    // The face's own plane, 0° and 180°, is no section.
-    for (const angleDeg of [0, 180, undefined]) expect(parse({ ...line, angleDeg }).success).toBe(false);
-    const point = { ...line, line: ['A', 'B'], method: 'point', pointEdge: ['C', 'C1'], pointPercent: 0 };
-    expect(parse(point).success).toBe(true);
-    expect(parse({ ...point, pointPercent: 100.1 }).success).toBe(false);
-    // The point lies on an edge, not on a diagonal.
-    expect(parse({ ...point, pointEdge: ['A', 'C1'] }).success).toBe(false);
-    expect(parse({ ...point, pointEdge: undefined }).success).toBe(false);
-  });
-
-  it('belong to the cube, the parallelepipeds and the prisms, each naming only its own faces, edges and vertices', () => {
-    const section = { type: 'face-parallel' };
-    expect(parse(section, { kind: 'cuboid', widthRatio: 1, heightRatio: 2 }).success).toBe(true);
+  it('belong to the polyhedra alone, and refuse the earlier menu modes', () => {
     const triangular = { kind: 'prism', baseType: 'regular', baseSides: 3, heightRatio: 1 };
-    const hexagonal = { kind: 'prism', baseType: 'regular', baseSides: 6, heightRatio: 1 };
-    expect(parse(section, triangular).success).toBe(true);
-    expect(parse(section, { kind: 'cylinder', heightRatio: 2 }).success).toBe(false);
-    expect(parse({ type: 'face-parallel', face: 'CAA1C1' }, triangular).success).toBe(true);
-    expect(parse({ type: 'face-parallel', face: 'ABCD' }, triangular).success).toBe(false);
-    // A triangle's lines through a vertex, no diagonals; a hexagon's diagonals, no medians.
-    const trace = (fields: object) => ({ type: 'longitudinal', through: true, ...fields });
-    expect(parse(trace({ trace: 'median', traceVertex: 'C' }), triangular).success).toBe(true);
-    expect(parse(trace({ trace: 'midline', traceSegment: ['C', 'A'] }), triangular).success).toBe(true);
-    expect(parse(trace({ trace: 'diagonal', traceSegment: ['A', 'C'] }), triangular).success).toBe(false);
-    expect(parse(trace({ trace: 'diagonal', traceSegment: ['A', 'D'] }), hexagonal).success).toBe(true);
-    expect(parse(trace({ trace: 'diagonal', traceSegment: ['A', 'B'] }), hexagonal).success).toBe(false);
-    expect(parse(trace({ trace: 'height', traceVertex: 'A' }), hexagonal).success).toBe(false);
-    expect(parse({ type: 'longitudinal', trace: 'angle', through: true }, hexagonal).success).toBe(false);
-    // A lateral face's diagonal of a triangular prism, and a point of the edge opposite AB.
-    const line = { type: 'through-line', face: 'ABB1A1', line: ['A', 'B1'], method: 'angle', angleDeg: 40 };
-    expect(parse(line, triangular).success).toBe(true);
-    const point = {
-      type: 'through-line',
-      face: 'ABC',
-      line: ['A', 'B'],
-      method: 'point',
-      pointEdge: ['C', 'C1'],
-      pointPercent: 50,
-    };
-    expect(parse(point, triangular).success).toBe(true);
-    expect(parse({ type: 'inclined', normalAlong: ['A', 'D1'] }, triangular).success).toBe(false);
-    expect(parse({ type: 'inclined', normalAlong: ['A', 'F1'] }, hexagonal).success).toBe(true);
+    expect(parse({ type: 'inclined' }, triangular).success).toBe(true);
+    expect(parse({ type: 'inclined' }, { kind: 'cylinder', heightRatio: 2 }).success).toBe(false);
+    for (const type of ['face-parallel', 'longitudinal', 'through-line', 'through-apex']) {
+      expect(parse({ type }).success).toBe(false);
+    }
+    expect(parse({ type: 'inclined', normalAlong: ['A', 'B'] }).success).toBe(false);
   });
 });

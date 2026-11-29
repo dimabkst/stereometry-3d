@@ -9,6 +9,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./construction": {
+      "types": "./src/construction/index.ts",
+      "default": "./src/construction/index.ts"
     }
   },
   "dependencies": {

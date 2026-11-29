@@ -4,6 +4,7 @@ import { readThreeMf } from '../../packages/engine/src/export/three-mf.test-help
 import { findMeshDefects, type MeshMeasurements, measureMesh } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  cylinderCut,
   dimensionsLine,
   type ModelViewerElement,
   modelViewer,
@@ -25,7 +26,7 @@ async function chooseVertical(page: Page): Promise<void> {
   await shapeSelect(page).selectOption({ label: 'Циліндр' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Вертикальний' });
+  await cylinderCut(page, 'Вертикальний');
   await openAllSections(page);
 }
 
@@ -68,11 +69,12 @@ test('cylinder: a vertical section starts axial, moves sideways within its limit
   // The distance from the axis in percent of r, and the explanation of this cut.
   await expect(entry(page, 'Від нижньої основи')).toHaveCount(0);
   await expect(entry(page, OFFSET)).toHaveValue('0');
-  await expect(slider(page, OFFSET)).toHaveAttribute('min', '-80');
-  await expect(slider(page, OFFSET)).toHaveAttribute('max', '80');
+  // The builder's field runs over the whole radius, −100…100 % r; the print limit is checked beside it, see below.
+  await expect(slider(page, OFFSET)).toHaveAttribute('min', '-100');
+  await expect(slider(page, OFFSET)).toHaveAttribute('max', '100');
   await expect(parameterSection(page, 'Переріз').getByText('% r', { exact: true })).toBeVisible();
-  await parameterSection(page, 'Переріз').getByRole('button', { name: 'Як задано переріз?' }).click();
-  await expect(page.getByText(/0% — осьовий переріз\. Значення 50% зміщує площину на половину радіуса основи\./)).toBeVisible();
+  await parameterSection(page, 'Переріз').getByRole('button', { name: 'Як будується переріз циліндра?' }).click();
+  await expect(page.getByText(/паралельна осі — зміщення від осі у % r/)).toBeVisible();
 
   await expectReady(page);
   let file = await download(page);
@@ -95,19 +97,17 @@ test('cylinder: a vertical section starts axial, moves sideways within its limit
   file = await download(page);
   expect(file.objects[0]?.size[1]).toBeCloseTo(30, 3);
 
-  // Beyond the limit: kept as typed, explained, marked and not downloadable, until it is corrected.
+  // Beyond the print limit: kept as typed, explained beside the builder, and not downloadable, until it is corrected.
   await entry(page, OFFSET).fill('85');
-  await expect(page.getByText(/^Допустимі значення — від -80 % до 80 %/)).toBeVisible();
+  await expect(page.locator('#cylinder-builder-limit')).toContainText(/від -80 % до 80 %/);
   await expect(entry(page, OFFSET)).toHaveValue('85');
-  await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
-  await expect(partsButton(page)).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Завантажити (частини · )?3MF$/ })).toBeDisabled();
   await entry(page, OFFSET).fill('25');
   await expectReady(page);
 
   // The print size keeps the percentage and its limits, and scales the plane: from 10 to 15 mm at r = 60 mm.
   await page.getByLabel('Найбільший габарит', { exact: true }).fill('120');
   await expect(entry(page, OFFSET)).toHaveValue('25');
-  await expect(slider(page, OFFSET)).toHaveAttribute('max', '80');
   await expectReady(page, '120 × 120 × 120 мм');
   file = await download(page);
   expect(file.objects[0]?.size[1]).toBeCloseTo(75, 3);
@@ -123,19 +123,14 @@ test('cylinder: a vertical section starts axial, moves sideways within its limit
   await page.getByRole('button', { name: `${OFFSET}: зменшити`, exact: true }).click();
   await expect(entry(page, OFFSET)).toHaveValue('10');
   await entry(page, OFFSET).fill('80');
-  await expect(page.getByRole('button', { name: `${OFFSET}: збільшити`, exact: true })).toBeDisabled();
   await expectReady(page);
 
-  // A bound that is no multiple of the step is reachable: at M = 7 mm the wall leaves ±65,71 %.
+  // A limit that is no multiple of the step: at M = 7 mm the wall leaves ±65,71 %, said beside the builder.
   await page.getByLabel('Найбільший габарит', { exact: true }).fill('7');
-  await expect(slider(page, OFFSET)).toHaveAttribute('max', '65.71');
+  await expect(page.locator('#cylinder-builder-limit')).toContainText('65,71');
   await entry(page, OFFSET).fill('65');
-  await page.getByRole('button', { name: `${OFFSET}: збільшити`, exact: true }).click();
-  await expect(entry(page, OFFSET)).toHaveValue('65,71');
   await expectReady(page, '7 × 7 × 7 мм');
-  await slider(page, OFFSET).focus();
-  await page.keyboard.press('Home');
-  await expect(entry(page, OFFSET)).toHaveValue('-65,71');
+  await entry(page, OFFSET).fill('-65');
   await expectReady(page, '7 × 7 × 7 мм');
   await page.getByLabel('Найбільший габарит', { exact: true }).fill('80');
   await entry(page, OFFSET).fill('25');
@@ -143,14 +138,14 @@ test('cylinder: a vertical section starts axial, moves sideways within its limit
 
   // The reset leaves the section and returns to the axis, and the print size stays.
   await page.getByRole('button', { name: 'Скинути параметри фігури', exact: true }).click();
-  await expect(entry(page, 'Тип перерізу')).toHaveValue('none');
+  await expect(page.getByRole('button', { name: 'Додати переріз', exact: true })).toBeVisible();
   await expect(entry(page, OFFSET)).toHaveCount(0);
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Вертикальний' });
+  await cylinderCut(page, 'Вертикальний');
   await openAllSections(page);
   await expect(entry(page, OFFSET)).toHaveValue('0');
 
   // The parallel cut keeps its own field, parts and file.
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно основам' });
+  await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
   await expect(entry(page, 'Від нижньої основи')).toHaveValue('50');
   await expect(entry(page, OFFSET)).toHaveCount(0);
@@ -279,7 +274,7 @@ for (const [name, width, height] of [
     await chooseVertical(page);
     await entry(page, 'Тип кріплення').selectOption({ label: 'Знімні штифти' });
     await entry(page, 'Кількість').selectOption({ label: '2' });
-    await entry(page, OFFSET).fill('85');
+    await entry(page, OFFSET).fill('60');
     await expect(entry(page, 'Збільшення отворів частини 2, мм')).toBeVisible();
     await entry(page, 'Збільшення отворів частини 2, мм').scrollIntoViewIfNeeded();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

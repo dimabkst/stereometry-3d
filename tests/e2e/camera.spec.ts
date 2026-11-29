@@ -1,5 +1,16 @@
 import { expect, type Page, test } from '@playwright/test';
-import { collectErrors, modelViewer, openAllSections, openSection, previewViewport, shapeSelect } from './helpers.ts';
+import {
+  collectErrors,
+  edgeOnScreen,
+  modelViewer,
+  openAllSections,
+  openSection,
+  previewViewport,
+  selectSolid,
+  shapeSelect,
+  startBuilder,
+  vertexOnScreen,
+} from './helpers.ts';
 
 type Camera = {
   target: { x: number; y: number; z: number };
@@ -100,10 +111,18 @@ async function chooseShape(page: Page, shape: string): Promise<void> {
   await expectLoaded(page);
 }
 
-/** The shape's first section, its parts set apart. */
+/** The shape's first section, its parts set apart: a cube's from its builder, at its initial plane. */
 async function separate(page: Page): Promise<void> {
   await openSection(page, 'Переріз');
-  await page.getByLabel('Тип перерізу', { exact: true }).selectOption({ index: 1 });
+  const builder = page.getByRole('button', { name: 'Додати переріз', exact: true });
+  if (await builder.isVisible()) {
+    await builder.click();
+    // A builder's picking ends with «Готово»; the ball's section has no builder and none.
+    const done = page.getByRole('button', { name: 'Готово', exact: true });
+    if (await done.isVisible()) await done.click();
+  } else {
+    await page.getByLabel('Тип перерізу', { exact: true }).selectOption({ index: 1 });
+  }
   await openAllSections(page);
   const separation = page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
   await separation.check();
@@ -153,81 +172,60 @@ test('the wheel still zooms and a right drag still pans, and a click afterwards 
   expect(errors).toEqual([]);
 });
 
-/** Where model-viewer shows a point of the construction, in page coordinates. */
-async function screenPoint(page: Page, id: string): Promise<{ x: number; y: number }> {
-  await expectLoaded(page);
-  await settledCamera(page);
-  // The vertex's own label's anchor, which model-viewer keeps in place under the construction view's labels.
-  const point = await page.evaluate(
-    (name) => {
-      const viewer = document.querySelector('model-viewer') as unknown as HTMLElement & {
-        queryHotspot(name: string): { canvasPosition: { x: number; y: number } } | null;
-      };
-      const slot = Array.from(viewer.querySelectorAll('[slot]'), (element) => element.getAttribute('slot') ?? '').find(
-        (candidate) => candidate.startsWith(`hotspot-${name}-`),
-      );
-      const hit = slot === undefined ? null : viewer.queryHotspot(slot);
-      const box = viewer.getBoundingClientRect();
-      return hit === null ? null : { x: box.left + hit.canvasPosition.x, y: box.top + hit.canvasPosition.y };
-    },
-    id.replace('1', '₁'),
-  );
-  if (point === null) throw new Error(`No point ${id} on screen.`);
-  return point;
-}
-
-const picker = (page: Page, name: RegExp) => page.getByRole('button', { name });
-
 test('picking the construction on the model, turning between picks, never moves the centre of rotation', async ({ page }) => {
   const errors = collectErrors(page);
-  await chooseShape(page, 'Куб');
-  await openSection(page, 'Переріз');
-  await page.getByLabel('Тип перерізу', { exact: true }).selectOption({ label: 'Через ребро або діагональ' });
+  await page.goto('/');
+  await selectSolid(page, 'Куб');
   await openAllSections(page);
-  await page.getByLabel('Спосіб', { exact: true }).selectOption({ label: 'Через точку ребра' });
   await expectLoaded(page);
-  await picker(page, /^Відрізок/).click();
+  await startBuilder(page);
+  await expectLoaded(page);
+  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
   const initial = await settledCamera(page);
   const center = await viewerCenter(page);
 
-  const a = await screenPoint(page, 'A');
+  const a = await vertexOnScreen(page, 'A');
   await page.mouse.click(a.x, a.y);
-  await expect(page.getByText(/^Перша вершина — A\./)).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./)).toBeVisible();
   expectSameView(await settledCamera(page), initial);
   // A drag that ends on a vertex turns the camera and neither picks it nor moves the centre.
-  const c = await screenPoint(page, 'C');
+  const c = await vertexOnScreen(page, 'C');
   await drag(page, { x: c.x - 50, y: c.y }, { x: 50, y: 0 });
-  await expect(page.getByText(/^Перша вершина — A\./)).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./)).toBeVisible();
   const turned = await settledCamera(page);
   expect(turned.orbit.theta).not.toBeCloseTo(initial.orbit.theta, 3);
   expectSameTarget(turned, initial);
-  const b1 = await screenPoint(page, 'B1');
+  const b1 = await vertexOnScreen(page, 'B1');
   await page.mouse.click(b1.x, b1.y);
-  await expect(picker(page, /^Відрізок/)).toContainText('AB₁');
+  await expect(page.locator('#cuboid-builder-element-list')).toHaveValue('s:A-B1');
   expectSameView(await settledCamera(page), turned, REFITTED);
+  await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
 
   await drag(page, center, { x: -60, y: 15 });
-  await picker(page, /^Точка M/).click();
+  await page.getByRole('button', { name: 'Точка на ребрі', exact: true }).click();
   const beforeEdge = await settledCamera(page);
-  const [d, d1] = [await screenPoint(page, 'D'), await screenPoint(page, 'D1')];
-  await page.mouse.click((d.x + d1.x) / 2, (d.y + d1.y) / 2);
-  await expect(picker(page, /^Точка M/)).toContainText('Середина DD₁');
+  const dd1 = await edgeOnScreen(page, 'D-D1', 0.5);
+  await page.mouse.click(dd1.x, dd1.y);
+  await expect(page.locator('#cuboid-builder-point-edge')).toHaveValue('D-D1');
+  await page.getByRole('button', { name: 'Додати точку', exact: true }).click();
+  await page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
   expectSameView(await settledCamera(page), beforeEdge, REFITTED);
 
-  // Reopened, the segment field takes another pick, still in place.
+  // Another pick, still in place.
   await drag(page, center, { x: 40, y: -10 });
-  await picker(page, /^Відрізок/).click();
+  await page.getByRole('button', { name: 'Діагональ', exact: true }).click();
   const beforeRepick = await settledCamera(page);
-  const [b, c1] = [await screenPoint(page, 'B'), await screenPoint(page, 'C1')];
+  const [b, c1] = [await vertexOnScreen(page, 'B'), await vertexOnScreen(page, 'C1')];
   await page.mouse.click(b.x, b.y);
   await page.mouse.click(c1.x, c1.y);
-  await expect(picker(page, /^Відрізок/)).toContainText('BC₁');
+  await expect(page.locator('#cuboid-builder-element-list')).toHaveValue('s:B-C1');
   const repicked = await settledCamera(page);
   expectSameView(repicked, beforeRepick, REFITTED);
-  // A click on empty space while a field is open picks nothing and keeps the view exactly.
+  // A click on empty space while picking chooses nothing and keeps the view exactly.
   const box = await modelViewer(page).boundingBox();
   if (box === null) throw new Error('No viewer on screen.');
   await page.mouse.click(box.x + 12, box.y + 12);
+  await expect(page.locator('#cuboid-builder-element-list')).toHaveValue('s:B-C1');
   expectSameView(await settledCamera(page), repicked);
   expect(errors).toEqual([]);
 });

@@ -17,6 +17,24 @@ export const DEFAULT_TRIANGLE_BASE = { baseSideRatio: 1, baseAngleDeg: 60 } as c
 /** The parallelogram's defaults, as for the configurable parallelepiped: a rhombus with α = 60°. */
 export const DEFAULT_PARALLELOGRAM_BASE = { baseSideRatio: 1, baseAngleDeg: 60 } as const;
 
+/**
+ * The parallelogram's own families: a rectangle ABCD takes AD = baseSideRatio·AB alone, ∠BAD being 90°; a rhombus takes
+ * ∠BAD = baseAngleDeg alone, AD being AB. Neither has the field that would make it another parallelogram, so that a
+ * specification of either is that family whatever it holds; a square is both, and keeps the family it was given as.
+ */
+export const rectangleBaseFields = { baseSideRatio: ratioSchema };
+export const rhombusBaseFields = { baseAngleDeg: baseAngleSchema };
+
+/** The rectangle's defaults: AD = AB/2. The rhombus's: ∠BAD = 60°. */
+export const DEFAULT_RECTANGLE_BASE = { baseSideRatio: 0.5 } as const;
+export const DEFAULT_RHOMBUS_BASE = { baseAngleDeg: 60 } as const;
+
+/**
+ * The base types of a prism and a pyramid alike: a regular polygon, a triangle, the parallelogram's families and a trapezoid,
+ * in the order the base selector offers them.
+ */
+export const BASE_TYPES = ['regular', 'triangle', 'rectangle', 'rhombus', 'parallelogram', 'trapezoid'] as const;
+
 // Practical application limits for the trapezoid's shift δ/a of side b relative to side a.
 export const BASE_SHIFT_LIMITS = { min: -2, max: 2 } as const;
 

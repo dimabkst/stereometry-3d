@@ -4,6 +4,7 @@ import { readThreeMf } from '../../packages/engine/src/export/three-mf.test-help
 import { findMeshDefects, type MeshMeasurements, measureMesh } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  cylinderCut,
   dimensionsLine,
   documentBox,
   type ModelViewerElement,
@@ -54,7 +55,7 @@ test('cylinder: plugs and dowels sit in their own group under the section and ex
   await shapeSelect(page).selectOption({ label: 'Циліндр' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно основам' });
+  await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
 
   // The connector's selector and settings form one group, after the section's explanation.
@@ -62,7 +63,7 @@ test('cylinder: plugs and dowels sit in their own group under the section and ex
   const connector = parameterSection(page, 'Кріплення');
   await expect(cut.getByLabel('Тип кріплення', { exact: true })).toHaveCount(0);
   await expect(connector.getByLabel('Тип кріплення', { exact: true })).toHaveValue('none');
-  const explanation = await documentBox(cut.getByRole('button', { name: 'Як задано переріз?' }));
+  const explanation = await documentBox(cut.getByRole('button', { name: 'Як будується переріз циліндра?' }));
   const selector = await documentBox(entry(page, 'Тип кріплення'));
   expect(selector.y).toBeGreaterThan(explanation.y + explanation.height);
 
@@ -218,7 +219,7 @@ test('cylinder: plugs and dowels sit in their own group under the section and ex
   await page.getByRole('button', { name: 'Скинути параметри фігури', exact: true }).click();
   await expect(page.getByLabel('Найбільший габарит', { exact: true })).toHaveValue('60');
   await expect(entry(page, 'Тип кріплення')).toHaveCount(0);
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно основам' });
+  await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
   await expect(entry(page, 'Тип кріплення')).toHaveValue('none');
   await entry(page, 'Тип кріплення').selectOption({ label: 'Знімні штифти' });

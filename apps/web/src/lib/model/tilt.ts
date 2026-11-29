@@ -24,7 +24,7 @@ export const initialTiltModes = (): TiltModes => ({
 /** Fields that are validated on their own, unlike an inclination, which is checked together with the solid. */
 type IndependentKey = Exclude<ParameterKey, InclinationKey>;
 
-export type TiltKeys = {
+type TiltKeys = {
   readonly height: IndependentKey;
   /** [X, Y] for polygonal bases, [d] for circular ones, whose displacement keeps the canonical direction +X. */
   readonly offsets: readonly [IndependentKey] | readonly [IndependentKey, IndependentKey];
@@ -39,7 +39,7 @@ export type InclinationKey =
   | 'cylinderInclinationDeg'
   | 'coneInclinationDeg';
 
-export type DirectionKey = 'parallelepipedDirectionDeg' | 'prismDirectionDeg' | 'pyramidDirectionDeg';
+type DirectionKey = 'parallelepipedDirectionDeg' | 'prismDirectionDeg' | 'pyramidDirectionDeg';
 
 export const tiltKeys: Readonly<Record<TiltSolid, TiltKeys>> = {
   parallelepiped: {

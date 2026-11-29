@@ -25,6 +25,7 @@ import {
   assertValidSolidMesh,
   collapseRoundingSlivers,
   dot,
+  findMeshDefects,
   meshFromManifold,
   ROUNDING_EDGE_RELATIVE,
   triangleAt,
@@ -367,10 +368,13 @@ function partRegions({ solids, section }: GeneratedModel, tolerance: number): Ma
 
 /**
  * A twist connector's small features, moved far along the plate in a large model's row, may round to slivers in float32 that they
- * did not have where they were built.
+ * did not have where they were built; so may a part whose cut runs exactly through its polygon's vertex, a cone's plane through
+ * its apex and a generatrix at a vertex of the base, once it is turned onto the bed. Only a part that has them is changed.
  */
 const withoutRoundingSlivers = ({ section }: GeneratedModel, objects: readonly ThreeMfObject[]): readonly ThreeMfObject[] =>
-  section?.connector?.type === 'twist' ? objects.map(collapsed) : objects;
+  section?.connector?.type === 'twist'
+    ? objects.map(collapsed)
+    : objects.map((object) => (findMeshDefects(object.mesh).includes('degenerate-triangle') ? collapsed(object) : object));
 
 const collapsed = <T extends ThreeMfObject>(object: T): T => ({
   ...object,

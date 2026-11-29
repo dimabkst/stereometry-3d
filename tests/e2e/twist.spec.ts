@@ -4,6 +4,7 @@ import { readThreeMf } from '../../packages/engine/src/export/three-mf.test-help
 import { findMeshDefects, measureMesh } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  cylinderCut,
   type ModelViewerElement,
   modelViewer,
   openAllSections,
@@ -26,7 +27,7 @@ async function chooseTallCylinder(page: Page): Promise<void> {
   await entry(page, 'Найбільший габарит').fill('100');
   await entry(page, 'Висота h').fill('3,333333');
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно основам' });
+  await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
 }
 
@@ -125,7 +126,7 @@ test('a part too thin keeps the cut visible, explains it and offers no connector
 test('other cuts list it as unavailable, with the reason, and leave the other connectors usable', async ({ page }) => {
   const errors = collectErrors(page);
   await chooseTallCylinder(page);
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Вертикальний' });
+  await cylinderCut(page, 'Вертикальний');
   await openAllSections(page);
   const option = entry(page, 'Тип кріплення').locator('option', { hasText: 'Поворотне з’єднання' });
   await expect(option).toBeDisabled();

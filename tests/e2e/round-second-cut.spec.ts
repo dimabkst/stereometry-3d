@@ -5,6 +5,8 @@ import { readThreeMf, readThreeMfPart } from '../../packages/engine/src/export/t
 import { findMeshDefects, measureMesh } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  coneCut,
+  cylinderCut,
   dimensionsLine,
   openAllSections,
   openSection,
@@ -16,7 +18,8 @@ import {
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
 const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
 const action = (page: Page, label: string) => page.getByRole('button', { name: label, exact: true });
-const SECOND = 'Другий переріз: положення';
+// A cylinder's second plane parallel to its bases: its height in % of h, as the first's.
+const SECOND = 'Другий переріз: від нижньої основи';
 
 async function expectReady(page: Page, size = '80 × 80 × 80 мм'): Promise<void> {
   await expect(dimensionsLine(page)).toHaveText(`Габарити в зборі: ${size}`, { timeout: 30_000 });
@@ -45,15 +48,16 @@ test('cylinder: a second plane parallel to the bases, on either side of the firs
   await shapeSelect(page).selectOption({ label: 'Циліндр' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно основам' });
+  await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
   await entry(page, 'Від нижньої основи').fill('30');
   await expectReady(page);
   await action(page, 'Додати паралельний переріз').click();
-  await expect(entry(page, SECOND)).toHaveValue('60');
+  // The second starts a quarter of the height towards the side with more room: 30 + 25.
+  await expect(entry(page, SECOND)).toHaveValue('55');
+  await entry(page, SECOND).fill('60');
   await expect(entry(page, 'Від нижньої основи')).toHaveValue('30');
   await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('два перерізи');
-  await expect(page.getByText('Перший переріз', { exact: true })).toBeVisible();
   await expectReady(page);
   const two = await download(page);
   expect(two.fileName).toBe('cylinder-two-parallel-sections.3mf');
@@ -68,8 +72,10 @@ test('cylinder: a second plane parallel to the bases, on either side of the firs
   expect(below.section).toEqual({ type: 'parallel-to-bases', positionPercent: 30, secondPositionPercent: 15 });
   // Too close to the first plane: said at the second plane's field, nothing built from it.
   await entry(page, SECOND).fill('32');
-  await expect(page.getByText(/^Одна з частин біля другого перерізу була б завтовшки лише/)).toBeVisible();
-  await expect(partsButton(page)).toBeDisabled();
+  await expect(page.locator('#cylinder-builder-limit')).toContainText(
+    /Одна з частин біля другого перерізу була б завтовшки лише/,
+  );
+  await expect(page.getByRole('button', { name: /^Завантажити (частини · )?3MF$/ })).toBeDisabled();
   await entry(page, SECOND).fill('60');
   await expectReady(page);
   await action(page, 'Прибрати другий переріз').click();
@@ -88,7 +94,7 @@ test('cone: a plane through the apex and a parallel second plane off it, joined 
   await shapeSelect(page).selectOption({ label: 'Конус' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Через вершину' });
+  await coneCut(page, 'Через вершину');
   await openAllSections(page);
   await expectReady(page);
   const angle = await entry(page, 'Кут до площини основи').inputValue();

@@ -4,6 +4,7 @@ import { readThreeMf } from '../../packages/engine/src/export/three-mf.test-help
 import { findMeshDefects, type MeshMeasurements, measureMesh } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  cylinderCut,
   dimensionsLine,
   type ModelViewerElement,
   modelViewer,
@@ -50,7 +51,7 @@ const viewerSize = async (page: Page) => {
 
 async function chooseDovetail(page: Page): Promise<void> {
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно основам' });
+  await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
   await expect(entry(page, 'Тип кріплення')).toHaveValue('none');
   await entry(page, 'Тип кріплення').selectOption({ label: 'Ластівчин хвіст' });
@@ -150,7 +151,7 @@ test('cylinder: a sliding dovetail joins the parts, previews them slid apart and
 
   // The reset removes the cut and its connector and keeps the print size.
   await page.getByRole('button', { name: 'Скинути параметри фігури', exact: true }).click();
-  await expect(entry(page, 'Тип перерізу')).toHaveValue('none');
+  await expect(page.getByRole('button', { name: 'Додати переріз', exact: true })).toBeVisible();
   await expect(entry(page, 'Тип кріплення')).toHaveCount(0);
   await expect(parameterSection(page, 'Кріплення')).toHaveCount(0);
   await expect(page.getByLabel('Найбільший габарит', { exact: true })).toHaveValue('60');

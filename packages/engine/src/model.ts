@@ -41,6 +41,7 @@ import {
   CONNECTOR_MIN_WALL_MM,
   CONSTRAINT_ROUNDOFF_MM,
   coneApexChord,
+  coneAxisParallelSection,
   coneObliqueSection,
   coneVerticalSection,
   connectorVolumeTolerance,
@@ -70,6 +71,9 @@ import { linkedCylinder, linkedMargin } from './connectors/linked.ts';
 import { buildMagnetPockets, type MagnetPlan, planMagnets, verifyMagnetPockets } from './connectors/magnet.ts';
 import { buildRoundConnectors, planRoundConnectors, type RoundConnectorPlan, verifyRoundConnectors } from './connectors/round.ts';
 import { buildTwist, planTwist, type TwistPlan, verifyTwist } from './connectors/twist.ts';
+import { constructionStateOf } from './construction/index.ts';
+import { constructedSectionOf } from './construction/section.ts';
+import { isConstructionShape } from './construction/solid.ts';
 import { ConnectorUnsuitableError, GeometryError, InfeasibleGeometryError, InvalidModelSpecError } from './errors.ts';
 import type { GeometryKernel } from './kernel.ts';
 import {
@@ -204,7 +208,7 @@ type BuiltMeshes =
 type MarkedMesh = { readonly mesh: TriangleMesh; readonly newFaces: Uint8Array };
 
 /** Completes the model name of a sectioned solid, e.g. "cylinder-parallel-section". */
-const sectionNames: Readonly<Record<SectionType, string>> = {
+const sectionNames: Readonly<Record<Exclude<SectionType, 'construction'>, string>> = {
   'parallel-to-bases': 'parallel-section',
   vertical: 'vertical-section',
   oblique: 'oblique-section',
@@ -212,15 +216,11 @@ const sectionNames: Readonly<Record<SectionType, string>> = {
   horizontal: 'horizontal-section',
   'axis-parallel': 'axis-parallel-section',
   'shared-generatrix': 'shared-generatrix-section',
-  'face-parallel': 'face-parallel-section',
-  longitudinal: 'longitudinal-section',
-  'through-apex': 'apex-section',
-  'through-line': 'edge-section',
   inclined: 'inclined-section',
 };
 
 /** The names of a section's parts in the order of the plane's negative and positive side, and their object names. */
-const partNames: Readonly<Record<SectionType, readonly [SectionPart, SectionPart]>> = {
+const partNames: Readonly<Record<Exclude<SectionType, 'construction'>, readonly [SectionPart, SectionPart]>> = {
   'parallel-to-bases': ['lower', 'upper'],
   vertical: ['part-1', 'part-2'],
   oblique: ['part-1', 'part-2'],
@@ -228,16 +228,14 @@ const partNames: Readonly<Record<SectionType, readonly [SectionPart, SectionPart
   horizontal: ['lower', 'upper'],
   'axis-parallel': ['part-1', 'part-2'],
   'shared-generatrix': ['middle', 'part-1'],
-  'face-parallel': ['part-1', 'part-2'],
-  longitudinal: ['part-1', 'part-2'],
-  'through-apex': ['part-1', 'part-2'],
-  'through-line': ['part-1', 'part-2'],
   inclined: ['part-1', 'part-2'],
 };
 
 /** A box section's parts are the lower and the upper one only when its plane is horizontal. */
 const partNamesOf = (type: SectionType, plane: Plane): readonly [SectionPart, SectionPart] =>
-  isBoxSectionType(type) && Math.abs(plane.normal[2]) > 1 - HORIZONTAL_ROUNDOFF ? ['lower', 'upper'] : partNames[type];
+  isBoxSectionType(type) && Math.abs(plane.normal[2]) > 1 - HORIZONTAL_ROUNDOFF
+    ? ['lower', 'upper']
+    : partNames[type as Exclude<SectionType, 'construction'>];
 const HORIZONTAL_ROUNDOFF = 1e-9;
 const isBoxSectionType = (type: SectionType): type is BoxSectionSpec['type'] =>
   (BOX_SECTION_TYPES as readonly string[]).includes(type);
@@ -252,12 +250,37 @@ const partObjectName = (name: string, part: SectionPart): string =>
  * the scale of the whole and their cut faces coincide. A connector is planned and checked before anything is built,
  * then built in millimetres on the parts and verified on them in three dimensions.
  */
-export function generateModel(kernel: GeometryKernel, input: ModelSpecInput): GeneratedModel {
+function parsedSpec(input: ModelSpecInput): ModelSpec {
   const parsed = modelSpecSchema.safeParse(input);
   if (!parsed.success) {
     throw new InvalidModelSpecError(parsed.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`));
   }
-  const spec = withConstrainedPlanes(parsed.data);
+  return parsed.data;
+}
+
+/**
+ * A section built from conditions as the solid's own section of the planes they resolve to, with its connector and plate: the
+ * same resolution the construction's preview shows, from the request alone. A construction that gives no section is refused.
+ */
+function resolvedConstruction(spec: ModelSpec): ModelSpecInput {
+  const section = spec.section;
+  if (section?.type !== 'construction') return spec;
+  if (!isConstructionShape(spec.shape)) throw new InvalidModelSpecError([`section: a ${spec.shape.kind} takes no construction`]);
+  const state = constructionStateOf(spec.shape, section.construction);
+  const cut = constructedSectionOf(spec.shape, spec.scale, state);
+  if ('problem' in cut) throw new InvalidModelSpecError([`section: the construction gives no section (${cut.problem.code})`]);
+  return {
+    ...spec,
+    section: {
+      ...cut.section,
+      ...(section.connector === undefined ? {} : { connector: section.connector }),
+      ...(section.plate === undefined ? {} : { plate: section.plate }),
+    } as NonNullable<ModelSpecInput['section']>,
+  };
+}
+
+export function generateModel(kernel: GeometryKernel, input: ModelSpecInput): GeneratedModel {
+  const spec = withConstrainedPlanes(parsedSpec(resolvedConstruction(parsedSpec(input))));
   const feasibility = checkNumericalFeasibility(spec.shape);
   if (!feasibility.feasible) throw new InfeasibleGeometryError(feasibility.relativeRounding);
 
@@ -453,10 +476,10 @@ export function generateModel(kernel: GeometryKernel, input: ModelSpecInput): Ge
     kind: shape.kind,
     name:
       pair === undefined
-        ? `${name}-${sectionNames[built.type]}${plateGeometry === undefined ? '' : '-plate'}`
+        ? `${name}-${sectionNames[built.type as Exclude<SectionType, 'construction'>]}${plateGeometry === undefined ? '' : '-plate'}`
         : spec.section?.type === 'horizontal'
           ? `${name}-parallel-horizontal-sections`
-          : `${name}-two-${sectionNames[built.type]}s`,
+          : `${name}-two-${sectionNames[built.type as Exclude<SectionType, 'construction'>]}s`,
     spec,
     solids: [...parts, ...plates, ...dowels],
     bounds,
@@ -783,6 +806,12 @@ function cutPlaneOf({ shape, scale, section }: ModelSpec): Plane {
       offsetDirectionDeg: section.directionDeg,
     }).plane;
   }
+  if (section?.type === 'axis-parallel' && shape.kind === 'cone') {
+    return coneAxisParallelSection(shape, scale, {
+      offsetPercent: section.offsetPercent,
+      offsetDirectionDeg: section.directionDeg,
+    }).plane;
+  }
   if ((section?.type === 'oblique' || section?.type === 'oblique-apex') && shape.kind === 'cone') {
     return coneObliqueSection(shape, scale, section).plane;
   }
@@ -805,7 +834,7 @@ function withConstrainedPlanes(spec: ModelSpec): ModelSpec {
 
 /** A vertical plane within the distance from the axis that leaves both parts usable; see `verticalOffsetLimitMm`. */
 function assertVerticalOffset({ shape, scale, section }: ModelSpec): void {
-  if (section?.type === 'axis-parallel' && shape.kind === 'cylinder') {
+  if (section?.type === 'axis-parallel' && (shape.kind === 'cylinder' || shape.kind === 'cone')) {
     const limit = axisParallelOffsetLimitPercent(shape, scale, section.directionDeg);
     if (Math.abs(section.offsetPercent) > limit + CONSTRAINT_ROUNDOFF_MM) {
       throw new InvalidModelSpecError([

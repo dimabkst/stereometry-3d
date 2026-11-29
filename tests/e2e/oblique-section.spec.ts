@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { expect, type Page, test } from '@playwright/test';
-import { readThreeMf } from '../../packages/engine/src/export/three-mf.test-helper.ts';
+import { readThreeMf, readThreeMfPart } from '../../packages/engine/src/export/three-mf.test-helper.ts';
 import { findMeshDefects, type MeshMeasurements, measureMesh } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  cylinderCut,
   dimensionsLine,
   type ModelViewerElement,
   modelViewer,
@@ -22,28 +23,31 @@ const partsButton = (page: Page) => page.getByRole('button', { name: 'Заван
 const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
 const slider = (page: Page, label: string) => page.getByRole('slider', { name: `${label}: повзунок`, exact: true });
 const separation = (page: Page) => page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
-const compass = (page: Page) => page.locator('[data-direction]');
 
 async function chooseOblique(page: Page): Promise<void> {
   await page.goto('/');
   await shapeSelect(page).selectOption({ label: 'Циліндр' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Похилий' });
+  await cylinderCut(page, 'Похилий');
   await openAllSections(page);
 }
 
 async function expectReady(page: Page, size = '80 × 80 × 80 мм'): Promise<void> {
+  // On a narrow page the fields lie below the preview: it loads its model once it is in view again.
+  await previewViewport(page).scrollIntoViewIfNeeded();
   await expect(dimensionsLine(page)).toHaveText(`Габарити в зборі: ${size}`, { timeout: 30_000 });
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
   await expect(partsButton(page)).toBeEnabled();
 }
 
 /** Downloads the print file: closed objects on the bed, 5 mm apart along X. */
-async function download(page: Page): Promise<{ names: string[]; objects: MeshMeasurements[] }> {
+async function download(page: Page): Promise<{ names: string[]; objects: MeshMeasurements[]; section: Record<string, unknown> }> {
   const [file] = await Promise.all([page.waitForEvent('download'), partsButton(page).click()]);
-  expect(file.suggestedFilename()).toBe('cylinder-oblique-section.3mf');
-  const { model } = readThreeMf(new Uint8Array(await readFile(await file.path())));
+  const bytes = new Uint8Array(await readFile(await file.path()));
+  const section = JSON.parse(readThreeMfPart(bytes, '3D/Other/model-settings.json') as string).sourceModel.section;
+  if (section.type === 'oblique') expect(file.suggestedFilename()).toBe('cylinder-oblique-section.3mf');
+  const { model } = readThreeMf(bytes);
   expect(model.unit).toBe('millimeter');
   const objects = model.objects.map(({ mesh }) => {
     expect(findMeshDefects(mesh)).toEqual([]);
@@ -53,7 +57,7 @@ async function download(page: Page): Promise<{ names: string[]; objects: MeshMea
     expect(object.bounds.min[2]).toBe(0);
     if (index > 0) expect(Math.abs(object.bounds.min[0] - (objects[index - 1]?.bounds.max[0] ?? 0) - 5)).toBeLessThan(1e-3);
   });
-  return { names: model.objects.map(({ name }) => name), objects };
+  return { names: model.objects.map(({ name }) => name), objects, section };
 }
 
 const viewerSize = async (page: Page) => {
@@ -68,9 +72,9 @@ test('cylinder: an oblique section starts at the default plane and exports two p
   await expect(entry(page, POSITION)).toHaveValue('50');
   await expect(entry(page, ANGLE)).toHaveValue('45');
   await expect(entry(page, DIRECTION)).toHaveValue('0');
-  await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('похилий');
-  const options = await entry(page, 'Тип перерізу').locator('option').allTextContents();
-  expect(options).toEqual(['Без перерізу', 'Паралельно основам', 'Вертикальний', 'Похилий', 'Через спільну твірну']);
+  await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('один переріз');
+  // Since stage 7 the cylinder has its section builder, no list of section types.
+  await expect(entry(page, 'Тип перерізу')).toHaveCount(0);
   const { names, objects } = await download(page);
   expect(names).toEqual(['cylinder-part-1', 'cylinder-part-2']);
   // Each part stands on the base it kept: 80 mm wide and deep, and the cut's ends rise to the whole height.
@@ -95,24 +99,20 @@ test('its fields keep the slider’s bounds and steps, and typed values within t
   await expectReady(page);
   await page.getByRole('button', { name: `${ANGLE}: збільшити`, exact: true }).click();
   await expect(entry(page, ANGLE)).toHaveValue('50');
-  await slider(page, ANGLE).focus();
-  await page.keyboard.press('End');
-  await expect(entry(page, ANGLE)).toHaveValue('85');
-  await expect(page.getByRole('button', { name: `${ANGLE}: збільшити`, exact: true })).toBeDisabled();
-  await page.keyboard.press('Home');
-  await expect(entry(page, ANGLE)).toHaveValue('5');
-  await expect(page.getByRole('button', { name: `${ANGLE}: зменшити`, exact: true })).toBeDisabled();
-  await entry(page, ANGLE).fill('86');
-  await expect(page.getByText('Допустимі значення — від 5° до 85°.')).toBeVisible();
-  await expect(partsButton(page)).toBeDisabled();
-  await entry(page, ANGLE).fill('85');
-  await entry(page, POSITION).fill('9');
-  await expect(page.getByText('Допустимі значення — від 10 % до 90 %.')).toBeVisible();
-  await entry(page, POSITION).fill('90');
+  // The builder's angle runs from 0°, parallel to the bases, to 90°; a value beyond is refused where it is typed.
+  await entry(page, ANGLE).fill('91');
+  await expect(page.getByText('Допустимі значення — від 0 до 90.')).toBeVisible();
+  await entry(page, ANGLE).fill('60');
+  // The axis's point of a plane that still cuts the cylinder at this angle; far beyond it, the plane would miss it.
+  await entry(page, POSITION).fill('-1000');
+  await expect(page.getByText(/^Допустимі значення — від -?\d+ до \d+\.$/)).toBeVisible();
+  await entry(page, POSITION).fill('70');
   await entry(page, DIRECTION).fill('361');
-  await expect(page.getByText('Допустимі значення — від 0° до 360°.')).toBeVisible();
+  await expect(page.getByText('Допустимі значення — від 0 до 360.')).toBeVisible();
   await entry(page, DIRECTION).fill('360');
   await expectReady(page);
+  const { section } = await download(page);
+  expect(section).toEqual({ type: 'oblique', positionPercent: 70, inclinationDeg: 60, directionDeg: 0 });
 });
 
 test('the direction: 360° stays on the slider, its model is the one of 0°, and the camera does not change the plane', async ({
@@ -124,11 +124,9 @@ test('the direction: 360° stays on the slider, its model is the one of 0°, and
   await slider(page, DIRECTION).focus();
   await page.keyboard.press('End');
   await expect(entry(page, DIRECTION)).toHaveValue('360');
-  await expect(slider(page, DIRECTION)).toHaveValue('360');
   // The same model: it stays ready, and the file is the same one.
   await expectReady(page);
   await expect(entry(page, DIRECTION)).toHaveValue('360');
-  await expect(slider(page, DIRECTION)).toHaveValue('360');
   const { objects: end } = await download(page);
   expect(end.map(({ volume }) => volume)).toEqual(start.map(({ volume }) => volume));
   await slider(page, DIRECTION).focus();
@@ -137,55 +135,23 @@ test('the direction: 360° stays on the slider, its model is the one of 0°, and
   await expectReady(page);
 });
 
-test('the compass shows the plane’s rise in the preview only, and follows the camera', async ({ page }) => {
+test('a plane that contains the whole axis has no point of it to give: its offset from the axis is shown instead', async ({
+  page,
+}) => {
   await chooseOblique(page);
-  await expectReady(page);
-  await expect(compass(page)).toHaveAttribute('data-direction', '0');
-  await expect(compass(page).getByRole('img')).toHaveAccessibleName('Площина піднімається в напрямі 0° від осі X до осі Y');
-  const arrowBefore = await compass(page).locator('polygon').getAttribute('points');
-  await entry(page, DIRECTION).fill('90');
-  await expectReady(page);
-  await expect(compass(page)).toHaveAttribute('data-direction', '90');
-  const turned = await compass(page).locator('polygon').getAttribute('points');
-  expect(turned).not.toBe(arrowBefore);
-  const box = await modelViewer(page).boundingBox();
-  if (box === null) throw new Error('The viewer is not on the page.');
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 150, box.y + box.height / 2, { steps: 6 });
-  await page.mouse.up();
-  await expect.poll(() => compass(page).locator('polygon').getAttribute('points')).not.toBe(turned);
-  // It lets the drag through, and it is not part of the print file.
-  await expect(compass(page)).toHaveCSS('pointer-events', 'none');
-  const { names } = await download(page);
-  expect(names).toHaveLength(2);
-  // Only an oblique plane has one.
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Вертикальний' });
-  await openAllSections(page);
-  await expectReady(page);
-  await expect(compass(page)).toHaveCount(0);
-});
-
-test('a plane that contains the whole axis disables the position, explains why and keeps its value', async ({ page }) => {
-  await chooseOblique(page);
-  await entry(page, POSITION).fill('30');
   await openSection(page, 'Нахил');
   await entry(page, 'Зміщення верхньої основи').fill('2');
   await expectReady(page, '80 × 40 × 40 мм');
-  const note = 'Площина містить усю вісь циліндра, тому положення точки за висотою не змінює переріз.';
-  await expect(page.getByText(note)).toBeVisible();
-  await expect(entry(page, POSITION)).toBeDisabled();
-  await expect(entry(page, POSITION)).toHaveValue('30');
-  await expect(slider(page, POSITION)).toBeDisabled();
-  await expect(page.getByRole('button', { name: `${POSITION}: збільшити`, exact: true })).toBeDisabled();
-  await expect(slider(page, POSITION)).toHaveAccessibleDescription(note);
-  // The parts are valid, and two equal halves.
-  const { objects } = await download(page);
+  // At 45°, rising along +X, the plane through the axis's midpoint holds the whole axis of this cylinder: parallel to it, its
+  // field is the offset from the axis, 0, not a point of the axis.
+  await expect(entry(page, POSITION)).toHaveCount(0);
+  await expect(entry(page, 'Зміщення від осі')).toHaveValue('0');
+  const { objects, section } = await download(page);
+  expect(section).toMatchObject({ type: 'axis-parallel', offsetPercent: 0 });
   expect((objects[0]?.volume ?? 0) / (objects[1]?.volume ?? 1)).toBeCloseTo(1, 3);
   await entry(page, ANGLE).fill('50');
-  await expect(page.getByText(note)).toHaveCount(0);
+  await expect(entry(page, 'Зміщення від осі')).toHaveCount(0);
   await expect(entry(page, POSITION)).toBeEnabled();
-  await expect(entry(page, POSITION)).toHaveValue('30');
 });
 
 for (const [connector, count, objectCount] of [
@@ -245,8 +211,8 @@ test('a new maximum dimension keeps the plane, and a reset restores its defaults
   expect((large[0]?.volume ?? 0) / (small[0]?.volume ?? 1)).toBeCloseTo(8, 1);
   await page.getByRole('button', { name: 'Скинути параметри фігури' }).click();
   await expect(entry(page, 'Найбільший габарит')).toHaveValue('160');
-  await expect(entry(page, 'Тип перерізу')).toHaveValue('none');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Похилий' });
+  await expect(page.getByRole('button', { name: 'Додати переріз', exact: true })).toBeVisible();
+  await cylinderCut(page, 'Похилий');
   await openAllSections(page);
   await expect(entry(page, POSITION)).toHaveValue('50');
   await expect(entry(page, ANGLE)).toHaveValue('45');
@@ -287,9 +253,4 @@ test('on a narrow phone every field is reachable and the page fits', async ({ pa
     await expect(slider(page, label)).toBeInViewport();
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-  const [box, viewport] = [await compass(page).boundingBox(), await previewViewport(page).boundingBox()];
-  if (box === null || viewport === null) throw new Error('The compass or the preview is not on the page.');
-  // The compass stays inside the preview, and small next to it.
-  expect(box.x + box.width).toBeLessThanOrEqual(viewport.x + viewport.width);
-  expect(box.width * box.height).toBeLessThan(0.1 * viewport.width * viewport.height);
 });

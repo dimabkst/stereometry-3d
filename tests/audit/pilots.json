@@ -1,0 +1,233 @@
+{
+  "note": "Приймальні випадки етапів 2+. currentAtBaseline — що можна відтворити зараз звичайним інтерфейсом; expected — геометричні властивості, які мають виконуватися в новому конструкторі.",
+  "cases": [
+    {
+      "id": "P-T1",
+      "solid": "трикутна піраміда SABC з нерівностороннею основою (AC = 1,5·AB, ∠BAC = 70°), вершина зміщена",
+      "steps": ["«Допоміжні побудови» → «Медіана» → грань ABC → вершина A: з’являються M — середина BC — і AM", "AM → «через»"],
+      "expected": [
+        "M = (B + C)/2",
+        "площина містить A і M",
+        "лишається поворот навколо AM (1 ступінь свободи), показаний як такий"
+      ],
+      "currentAtBaseline": {
+        "achievable": false,
+        "why": "Пряма AM не може бути віссю: «Через ребро основи» приймає лише ребра основи; медіана доступна лише разом із S або AA₁.",
+        "evidence": ["V21", "V34"]
+      }
+    },
+    {
+      "id": "P-T2",
+      "solid": "та сама піраміда",
+      "steps": ["після P-T1 додати умову «через S»"],
+      "expected": ["площина SAM, точно через S, A, M", "вільних ступенів не лишається"],
+      "currentAtBaseline": {
+        "achievable": true,
+        "how": "«Через вершину піраміди» → «Через медіану» → A",
+        "evidence": ["V21"]
+      }
+    },
+    {
+      "id": "P-T3",
+      "solid": "та сама піраміда",
+      "steps": ["спершу S → «через», потім AM → «через»"],
+      "expected": ["та сама площина SAM, що в P-T2, незалежно від порядку умов"],
+      "currentAtBaseline": {
+        "achievable": false,
+        "why": "Немає накопичення умов у довільному порядку."
+      }
+    },
+    {
+      "id": "P-T4",
+      "solid": "та сама піраміда",
+      "steps": ["«Медіана», «Висота», «Бісектриса» з A"],
+      "expected": ["три різні точки на BC: середина, основа перпендикуляра, точка BL : LC = AB : AC"],
+      "currentAtBaseline": {
+        "achievable": true,
+        "how": "три окремі сліди «Через вершину піраміди»",
+        "evidence": ["V21"]
+      }
+    },
+    {
+      "id": "P-C1",
+      "solid": "куб",
+      "steps": ["ABCD → «паралельно» → відношення 1 : 2 від ABCD"],
+      "expected": ["площина z = a/3", "відстань ABCD → площина : площина → A₁B₁C₁D₁ = 1 : 2"],
+      "currentAtBaseline": {
+        "achievable": true,
+        "how": "«Паралельно грані» → ABCD → 1 : 2",
+        "evidence": ["V32"]
+      },
+      "afterCubePilot": {
+        "how": "«Додати переріз» → ABCD «Паралельна грані» → «Точка на ребрі» AA₁ 1 : 2 → «через точку»",
+        "evidence": ["tests/e2e/cube-builder.spec.ts › 1"],
+        "directness": "direct"
+      }
+    },
+    {
+      "id": "P-C2",
+      "solid": "куб",
+      "steps": ["A, C, A₁ → «через»"],
+      "expected": ["площина AA₁C₁C", "надлишкова умова «через C₁» приймається як сумісна, а не відхиляється"],
+      "currentAtBaseline": {
+        "achievable": true,
+        "how": "«Поздовжній» → «Через діагональ» AC (або AC + точка A₁ через «Через точку ребра»)",
+        "evidence": ["V01"]
+      },
+      "afterCubePilot": {
+        "how": "A, C, A₁ → «через точку»; надлишкова «через C₁» приймається",
+        "evidence": ["tests/e2e/cube-builder.spec.ts › 2"],
+        "directness": "direct"
+      }
+    },
+    {
+      "id": "P-C3",
+      "solid": "куб",
+      "steps": ["AB → «через»", "«Точка на ребрі» CC₁ → «Середина» → «через»"],
+      "expected": ["площина містить A, B, середину CC₁ і середину DD₁", "переріз — прямокутник"],
+      "currentAtBaseline": {
+        "achievable": true,
+        "how": "«Через ребро або діагональ» → «Через точку ребра» → AB, CC₁, «Середина»",
+        "evidence": ["V33"]
+      },
+      "afterCubePilot": {
+        "how": "AB «Містить відрізок»; «Точка на ребрі» CC₁ «Середина» → «через точку»",
+        "evidence": ["tests/e2e/cube-builder.spec.ts › 3"],
+        "directness": "direct"
+      }
+    },
+    {
+      "id": "P-C4",
+      "solid": "куб",
+      "steps": ["AC → «через»", "ABCD → «під кутом» 45°"],
+      "expected": [
+        "два різні розв’язки, обидва показано й обидва через A і C під 45° до ABCD",
+        "вибір будь-якого без скидання інших умов"
+      ],
+      "currentAtBaseline": {
+        "achievable": true,
+        "how": "«За кутом» → AC → «Кут до ABCD» 45° → «Інше положення перерізу»",
+        "evidence": ["V33", "tests/e2e/angle-construction.spec.ts"]
+      },
+      "afterCubePilot": {
+        "how": "AC «Містить відрізок»; ABCD «Під кутом до грані» 45° → «Положення 1/2»",
+        "evidence": ["tests/e2e/cube-builder.spec.ts › 4"],
+        "directness": "direct"
+      }
+    },
+    {
+      "id": "P-C5",
+      "solid": "куб",
+      "steps": [
+        "«Точка на ребрі» AB у відношенні 1 : 2",
+        "«Точка на ребрі» AD у відношенні 1 : 3",
+        "«Точка на ребрі» AA₁ у відношенні 2 : 1",
+        "усі три → «через»"
+      ],
+      "expected": ["площина точно через три точки з нерівними відношеннями", "переріз — трикутник, що відтинає вершину A"],
+      "currentAtBaseline": {
+        "achievable": false,
+        "why": "Лише наближено вільними кутами; немає площини через три вибрані точки.",
+        "evidence": ["V31", "V34"]
+      },
+      "afterCubePilot": {
+        "how": "Три «Точки на ребрі» з відношеннями → «через точку» для кожної",
+        "evidence": ["tests/e2e/cube-builder.spec.ts › 5", "apps/web/src/lib/model/planeBuilder.test.ts"],
+        "directness": "direct"
+      },
+      "atBaselineR2": {
+        "achievable": true,
+        "how": "Вільна площина: кут, напрям і положення, обчислені з трьох точок і введені з 12 знаками (правило точності r2)",
+        "evidence": ["V35"],
+        "directness": "derived"
+      }
+    },
+    {
+      "id": "P-C6",
+      "solid": "куб",
+      "steps": ["будь-який з P-C1…P-C5", "«Додати переріз» → площина 1 → «паралельно» → положення чи точка"],
+      "expected": ["перша площина не змінюється", "обидві площини одночасно в моделі; три частини в 3MF"],
+      "currentAtBaseline": {
+        "achievable": true,
+        "how": "«Додати паралельний переріз»",
+        "evidence": ["V18"]
+      },
+      "afterCubePilot": {
+        "how": "«Додати паралельний переріз» → власне положення; умови першої площини не переносяться",
+        "evidence": ["tests/e2e/cube-builder.spec.ts › 8"],
+        "directness": "direct"
+      }
+    },
+    {
+      "id": "P-C7",
+      "solid": "куб",
+      "steps": ["A, C → «через»; ABCD → «паралельно»"],
+      "expected": ["несумісні умови названо окремо від недостатніх; кожну можна прибрати без скидання"],
+      "currentAtBaseline": {
+        "achievable": false,
+        "why": "Немає списку умов; поточні відмови — лише в межах одного режиму."
+      },
+      "afterCubePilot": {
+        "how": "Справжній конфлікт (∥ ABCD і ⟂ AB) названо, кожну умову можна прибрати",
+        "evidence": ["tests/e2e/cube-builder.spec.ts › conflicts", "apps/web/src/lib/model/planeBuilder.test.ts"],
+        "directness": "direct"
+      },
+      "correction": "Умови «через A, C» і «паралельно ABCD» сумісні: їм відповідає площина грані ABCD, тож це випадок P-C8 (грань), а не несумісність. Як приклад несумісності перевірено «паралельна ABCD» разом із «перпендикулярна до AB»."
+    },
+    {
+      "id": "P-C8",
+      "solid": "куб",
+      "steps": ["A, B, C → «через»"],
+      "expected": ["площина визначена, але це грань ABCD: «переріз не проходить усередині тіла», а не «умов недостатньо»"],
+      "currentAtBaseline": {
+        "achievable": "partly",
+        "why": "Поточні режими кажуть, що вибір дає грань, у межах свого поля («Через точку ребра»).",
+        "evidence": ["tests/e2e/box-sections.spec.ts"]
+      },
+      "afterCubePilot": {
+        "how": "Стан «Площина збігається з гранню ABCD» окремо від «ще не визначена» і «несумісні»",
+        "evidence": ["apps/web/src/lib/model/planeBuilder.test.ts", "tests/e2e/cube-builder.spec.ts › conflicts"],
+        "directness": "direct"
+      }
+    },
+    {
+      "id": "P-C9",
+      "solid": "куб",
+      "steps": ["AC₁ → «перпендикулярна»", "положення 50 %"],
+      "expected": ["центр куба на площині", "переріз — правильний шестикутник"],
+      "afterCubePilot": {
+        "how": "AC₁ «Перпендикулярна до нього», «Положення» 50",
+        "evidence": ["tests/e2e/cube-builder.spec.ts › 6"],
+        "directness": "direct"
+      }
+    },
+    {
+      "id": "P-C10",
+      "solid": "куб",
+      "steps": ["AA₁ → «паралельна»", "AC → «містить»"],
+      "expected": [
+        "«паралельна до напряму» не означає «містить»: сама вона площину не проводить через AA₁",
+        "разом — площина AA₁C₁C"
+      ],
+      "afterCubePilot": {
+        "how": "AA₁ «Паралельна до нього», AC «Містить відрізок»",
+        "evidence": ["tests/e2e/cube-builder.spec.ts › 7"],
+        "directness": "direct"
+      }
+    }
+  ],
+  "reusable": [
+    "packages/engine/src/connectors/box.ts: boxVertices, boxPlane, boxExtent, boxPolyhedron — вершини, площини наявних режимів, ширина вздовж нормалі, топологія граней",
+    "packages/schema/src/section.ts: prismTopology / pyramidTopology, boxFaceSegmentKind, boxSegmentSchema — імена вершин, граней, ребер і діагоналей",
+    "apps/web/src/lib/model/throughPoint.ts, angleConstruction.ts (два розв’язки кута), traceConstruction.ts (медіана, висота, бісектриса, середня лінія), faceConstruction.ts, normalConstruction.ts, diagonalConstruction.ts — вибір і перевірки поточних побудов",
+    "apps/web/src/lib/components/ConstructionOverlay.svelte, ModelViewer.svelte — накладка, вибір на моделі, приховування контурів моделі під час побудови",
+    "перевірка «грань / тонка частина / не перетинає» з pilotDraft і engine-перевірок товщини"
+  ],
+  "minimalRepresentation": {
+    "element": "Vertex | Edge(P,Q) | FaceDiagonal(P,Q) | BodySegment(P,Q) | Face(name) | EdgePoint(edge, from, m, n) | HelperLine(kind: median|altitude|bisector|midline, face, vertex|side) | HelperPoint(kind: midpoint|foot|incentre|heightFoot) | Plane(index)",
+    "condition": "{ id, relation: through | parallel | perpendicular | angle, element, value?: α або відношення }",
+    "plane": "{ conditions: Condition[], position?: число лише для залишкової свободи }",
+    "solve": "Площина з умов → { status: underdetermined (базис залишкової свободи) | determined | twoSolutions | inconsistent (які умови конфліктують) | noInteriorCut | face }; сумісні надлишкові умови перевіряються допуском, а не відхиляються",
+    "scope": "Лише точки, прямі й площини, потрібні пілотам; без загального CAD-розв’язувача."
+  }
+}

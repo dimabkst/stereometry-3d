@@ -110,12 +110,15 @@ test('switching the theme recolours the outlines and keeps the model, the camera
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/');
   await openSection(page, 'Переріз');
-  await page.getByLabel('Тип перерізу', { exact: true }).selectOption({ label: 'Паралельно грані' });
+  await page.getByRole('button', { name: 'Додати переріз', exact: true }).click();
+  await page.locator('#cube-builder-element-list').selectOption('f:ABCD');
+  await page.getByRole('button', { name: 'Паралельна грані', exact: true }).click();
   await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
+  await page.getByRole('button', { name: 'Готово', exact: true }).click();
   await loaded(page);
   // Dark outlines on the light theme.
   expect(await outlineColor(page)).toEqual(['#23272e']);
-  await page.getByRole('button', { name: /^Грань/ }).click();
+  await page.getByRole('button', { name: 'Обирати на моделі', exact: true }).click();
   await expect(previewViewport(page).locator('svg.overlay')).toHaveCount(1);
   await loaded(page);
   await modelViewer(page).evaluate((element) => {
@@ -137,7 +140,7 @@ test('switching the theme recolours the outlines and keeps the model, the camera
   await expect(previewViewport(page).locator('svg.overlay')).toHaveCount(1);
   await expect(previewViewport(page).locator('svg.overlay .section')).toHaveCount(2);
   await expect(parameterSection(page, 'Переріз')).toHaveAttribute('open', '');
-  await expect(page.getByLabel('Або зі списку', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Зі списку', { exact: true })).toBeVisible();
 
   // Done with the construction: the outlines are back, light on the dark theme.
   await page.getByRole('button', { name: 'Готово', exact: true }).first().click();
