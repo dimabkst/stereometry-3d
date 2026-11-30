@@ -108,6 +108,7 @@ describe('every pyramid’s topology', () => {
     expect(catalogOf(regular(4)).map((entry) => entry.label)).toEqual([
       'Точка на ребрі',
       'Діагональ',
+      'Відрізок між точками',
       'Медіана',
       'Висота грані',
       'Бісектриса',

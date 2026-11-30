@@ -24,6 +24,7 @@ import {
   shownDirection,
   shownPosition,
   triangleFaces,
+  vertexEnd,
 } from '@diploma-3d/engine/construction';
 import { AXIS_SEGMENT, type BoxFace, type BoxVertex, SOLID_POINTS } from '@diploma-3d/schema';
 import { formatDecimal, parseDecimal } from '../decimal.ts';
@@ -34,6 +35,8 @@ import {
   type BuilderSolid,
   type BuilderState,
   type BuilderStatus,
+  chordDependents,
+  chordEndName,
   conditionAngleText,
   conditionTitle,
   diagnosticText,
@@ -72,7 +75,10 @@ export interface PointDraft {
   readonly mode: 'midpoint' | 'ratio';
   readonly first: string;
   readonly second: string;
-  /** A round solid's point on its axis or a segment instead, by its id, counted from its second end where `reversed`. */
+  /**
+   * A point on a segment instead of an edge, by its id: a round solid's axis or helper, or a polyhedron's auxiliary segment;
+   * counted from its second end where `reversed`.
+   */
   readonly segment?: string | undefined;
   readonly reversed?: boolean | undefined;
 }
@@ -118,18 +124,38 @@ export interface BuilderTools {
   /** A construction left unfinished by «← До перерізу» or «Готово»: its draft below is kept until it is reopened or discarded. */
   readonly parked: BuilderTool | undefined;
   /**
-   * A generatrix's or a diameter's editor that opened the circle point's editor for a point of its own: its draft as it was,
-   * which the new point is chosen in once made, or which comes back as it was if the point is not made.
+   * The editor that opened a point's editor for a point of its own: a generatrix's or a diameter's, or a segment's for one of
+   * its ends, with its draft as it was, which the new point is chosen in once made, or which comes back as it was if the point is
+   * not made.
    */
-  readonly returnTo: { readonly tool: 'generator' | 'diameter'; readonly sphereDraft: SphereDraft } | undefined;
+  readonly returnTo:
+    | { readonly tool: 'generator' | 'diameter'; readonly sphereDraft: SphereDraft }
+    | { readonly tool: 'chord'; readonly chordDraft: ChordDraft; readonly end: 'from' | 'to' }
+    | undefined;
   readonly pointDraft: PointDraft;
   /** The diagonal's first vertex, picked on the model. */
   readonly diagonalFirst: BoxVertex | undefined;
   readonly helperDraft: HelperToolDraft;
   readonly sphereDraft: SphereDraft;
-  /** A segment's ends, by the ids of the points, the first picked waiting for the second. */
-  readonly chordDraft: { readonly from: string; readonly to: string };
+  /** A segment's ends, the first picked waiting for the second. */
+  readonly chordDraft: ChordDraft;
 }
+
+/**
+ * A segment between two points being made or changed: each end a named point's id or a polyhedron's vertex as `v:A`, '' while
+ * not chosen; the segment changed, or none for a new one.
+ */
+export interface ChordDraft {
+  readonly from: string;
+  readonly to: string;
+  readonly editing?: string | undefined;
+}
+
+/** A segment's draft as it starts: no ends, nothing changed. */
+export const chordDraftFor = (): ChordDraft => ({ from: '', to: '' });
+
+/** The end a point made from a segment's editor becomes: the first while it is empty, else the second; the other one stays. */
+export const chordEndFor = (draft: ChordDraft): 'from' | 'to' => (draft.from === '' ? 'from' : 'to');
 
 /** A point of a base circle starts at φ = 0 on the lower base; a generatrix or a diameter waits for its point. */
 export const sphereDraftFor = (): SphereDraft => ({ editing: undefined, azimuth: '0', through: '', base: 'lower' });
@@ -142,7 +168,7 @@ export const initialTools = (): BuilderTools => ({
   diagonalFirst: undefined,
   helperDraft: { face: undefined, vertex: undefined, side: undefined },
   sphereDraft: sphereDraftFor(),
-  chordDraft: { from: '', to: '' },
+  chordDraft: chordDraftFor(),
 });
 
 /** An angle φ of a base circle as typed, or why it is not one: from 0° to 360°. */
@@ -208,6 +234,7 @@ export function catalogOf(solid: BuilderSolid): readonly { readonly tool: Builde
   return [
     { tool: 'point', label: 'Точка на ребрі' },
     ...(diagonals ? [{ tool: 'diagonal' as const, label: 'Діагональ' }] : []),
+    { tool: 'chord', label: 'Відрізок між точками' },
     ...(triangles
       ? [
           { tool: 'median' as const, label: 'Медіана' },
@@ -312,7 +339,13 @@ export interface BuilderPanel {
         readonly hint: string;
         readonly from: string;
         readonly to: string;
-        readonly options: readonly { readonly value: string; readonly label: string }[];
+        /** The ends to choose from: a polyhedron's vertices, then the named points, each in its group. */
+        readonly options: readonly { readonly value: string; readonly label: string; readonly group: string }[];
+        /** Why the ends chosen make no segment, said beside them without blocking anything else. */
+        readonly error: string | undefined;
+        readonly editing: boolean;
+        /** Which end a point made from here becomes, and that point editor's name. */
+        readonly newPoint: { readonly end: 'from' | 'to'; readonly label: string };
         readonly ready: boolean;
       }
     | undefined;
@@ -398,7 +431,9 @@ export interface EditorTitle {
 export const editsElement = (tools: BuilderTools): boolean =>
   (tools.parked ?? tools.tool) === 'point'
     ? tools.pointDraft.editing !== undefined
-    : tools.sphereDraft.editing !== undefined && (tools.parked ?? tools.tool) === 'rim';
+    : (tools.parked ?? tools.tool) === 'chord'
+      ? tools.chordDraft.editing !== undefined
+      : tools.sphereDraft.editing !== undefined && (tools.parked ?? tools.tool) === 'rim';
 
 function editorTitle(
   state: BuilderState,
@@ -413,9 +448,10 @@ function editorTitle(
   const changed =
     tool === 'point'
       ? state.points.find((point) => point.id === tools.pointDraft.editing)?.name
-      : tool === 'rim'
+      : tool === 'rim' || tool === 'chord'
         ? (() => {
-            const helper = state.helpers.find((entry) => entry.id === tools.sphereDraft.editing);
+            const editing = tool === 'rim' ? tools.sphereDraft.editing : tools.chordDraft.editing;
+            const helper = state.helpers.find((entry) => entry.id === editing);
             return helper === undefined ? undefined : helperTitle(state, helper, points);
           })()
         : undefined;
@@ -467,6 +503,7 @@ function triangleToolOf(state: BuilderState, tools: BuilderTools): BuilderPanel[
 const GROUP_ORDER = [
   'Вершини',
   'Точки на ребрах',
+  'Точки на відрізках',
   'Точки побудов',
   'Ребра',
   'Діагоналі основ',
@@ -548,9 +585,11 @@ export function builderPanel(
               ? 'Вершина й центр'
               : 'Центри'
             : 'Точки'
-          : points.find((point) => point.id === element.id)?.helper === undefined
-            ? 'Точки на ребрах'
-            : 'Точки побудов'
+          : points.find((point) => point.id === element.id)?.helper !== undefined
+            ? 'Точки побудов'
+            : state.points.find((point) => point.id === element.id)?.segment === undefined
+              ? 'Точки на ребрах'
+              : 'Точки на відрізках'
         : element.kind === 'segment'
           ? segmentGroup(solid, element.ends)
           : element.kind === 'helper'
@@ -601,7 +640,9 @@ export function builderPanel(
     return helper === undefined || !segmentHelpers.includes(helper) ? undefined : helperShape(state, helper, points);
   };
   const pointSegment = segmentOf(tools.pointDraft.segment);
-  const pointEnds: readonly [string, string] = round
+  // A polyhedron's point lies on an edge or, where segments are built, on one of them.
+  const onSegment = round || pointSegment !== undefined;
+  const pointEnds: readonly [string, string] = onSegment
     ? pointSegment === undefined
       ? ['P', 'Q']
       : tools.pointDraft.reversed === true
@@ -676,23 +717,28 @@ export function builderPanel(
     draft: editorTitle(state, tools, tools.parked, points),
     triangleTool: triangleToolOf(state, tools),
     sphereTool: sphereToolOf(state, tools, points),
-    chordTool: chordToolOf(tools, points),
+    chordTool: chordToolOf(state, tools, points),
     segmentPoints: round,
-    pointField: round ? 'Відрізок' : 'Ребро',
+    pointField: round ? 'Відрізок' : segmentHelpers.length > 0 ? 'Ребро чи відрізок' : 'Ребро',
     pointEnds,
     pointHint: cone
       ? 'Оберіть вісь SO, твірну, хорду чи діаметр основи нижче або клацніть його на моделі.'
       : round
         ? 'Оберіть вісь OO₁, твірну, хорду чи діаметр основи нижче або клацніть його на моделі.'
-        : 'Клацніть ребро на моделі або оберіть його нижче.',
+        : segmentHelpers.length > 0
+          ? 'Клацніть ребро чи допоміжний відрізок на моделі або оберіть його нижче.'
+          : 'Клацніть ребро на моделі або оберіть його нижче.',
     pointName: state.points.find((point) => point.id === tools.pointDraft.editing)?.name ?? nextPointName(state),
     edges: round
       ? [
           { value: AXIS_SEGMENT, label: cone ? 'Вісь SO' : 'Вісь OO₁' },
           ...segmentHelpers.map((helper) => ({ value: helper.id, label: helperTitle(state, helper, points) })),
         ]
-      : solid.topology.edges.map((edge) => ({ value: `${edge[0]}-${edge[1]}`, label: segmentName(edge) })),
-    edgeKey: round
+      : [
+          ...solid.topology.edges.map((edge) => ({ value: `${edge[0]}-${edge[1]}`, label: `Ребро ${segmentName(edge)}` })),
+          ...segmentHelpers.map((helper) => ({ value: helper.id, label: helperTitle(state, helper, points) })),
+        ],
+    edgeKey: onSegment
       ? pointSegment === undefined
         ? ''
         : (tools.pointDraft.segment ?? '')
@@ -704,14 +750,15 @@ export function builderPanel(
     points: state.points.map((point) => {
       const detail = points.find((entry) => entry.id === point.id)?.detail ?? pointDetail(point);
       // The segment as the point's ratio runs along it, from its first end.
-      const along = round
-        ? (() => {
-            const names = segmentOf(point.segment)?.names;
-            return names === undefined ? undefined : point.reversed === true ? `${names[1]}${names[0]}` : names.join('');
-          })()
-        : point.edge === undefined
-          ? undefined
-          : segmentName(point.edge);
+      const along =
+        round || point.segment !== undefined
+          ? (() => {
+              const names = segmentOf(point.segment)?.names;
+              return names === undefined ? undefined : point.reversed === true ? `${names[1]}${names[0]}` : names.join('');
+            })()
+          : point.edge === undefined
+            ? undefined
+            : segmentName(point.edge);
       const where = point.mode === 'midpoint' ? 'середина' : detail;
       return {
         id: point.id,
@@ -730,7 +777,7 @@ export function builderPanel(
         id: helper.id,
         title: helperTitle(state, helper, points),
         note: notes.join('; '),
-        editable: helper.kind === 'rim',
+        editable: helper.kind === 'rim' || helper.kind === 'chord',
       };
     }),
     numbers: (['inclination', 'direction', 'position'] as const).map((key) => ({
@@ -846,20 +893,38 @@ function sphereToolOf(state: BuilderState, tools: BuilderTools, points: readonly
   };
 }
 
-/** A segment's tool as open: its two ends among the named points, O among them. */
-function chordToolOf(tools: BuilderTools, points: readonly NamedPoint[]): BuilderPanel['chordTool'] {
+/**
+ * A segment's tool as open: its two ends among a polyhedron's vertices and every named point there is, on any edges, faces or
+ * bases; while a segment is changed, not the points built on it, which would make it defined by itself.
+ */
+function chordToolOf(state: BuilderState, tools: BuilderTools, points: readonly NamedPoint[]): BuilderPanel['chordTool'] {
   if (tools.tool !== 'chord') return undefined;
-  const { from, to } = tools.chordDraft;
-  const name = (id: string) => points.find((point) => point.id === id)?.name;
+  const { from, to, editing } = tools.chordDraft;
+  const round = axisOf(state.solid) !== undefined;
+  const own = editing === undefined ? new Set<string>() : chordDependents(state, editing);
+  const options = [
+    ...state.solid.topology.vertices.map((vertex) => ({ value: vertexEnd(vertex), label: vertexName(vertex), group: 'Вершини' })),
+    ...points.flatMap((point) =>
+      point.at === undefined || own.has(point.id) ? [] : [{ value: point.id, label: point.name, group: 'Точки' }],
+    ),
+  ];
+  const draft: HelperDraft | undefined = from === '' || to === '' ? undefined : { kind: 'chord', ends: [from, to] };
+  const error = draft === undefined ? undefined : helperProblem(state, draft);
+  const newPoint = chordEndFor(tools.chordDraft);
   return {
     hint:
       from === ''
-        ? 'Клацніть першу точку на моделі або оберіть кінці нижче: центри основ, вершину, точки кіл, точки на відрізках.'
-        : `Перший кінець — ${name(from) ?? '?'}; клацніть другу точку або оберіть її нижче.`,
+        ? round
+          ? 'Клацніть першу точку на моделі або оберіть кінці нижче: центри основ, вершину, точки кіл, точки на відрізках.'
+          : 'Клацніть першу вершину чи точку на моделі або оберіть кінці нижче; кінці можуть лежати на різних ребрах і гранях.'
+        : `Перший кінець — ${chordEndName(from, points)}; клацніть другий або оберіть його нижче.`,
     from,
     to,
-    options: points.flatMap((point) => (point.at === undefined ? [] : [{ value: point.id, label: point.name }])),
-    ready: from !== '' && to !== '' && from !== to,
+    options,
+    error,
+    editing: editing !== undefined,
+    newPoint: { end: newPoint, label: round ? 'Точка на колі основи' : 'Точка на ребрі' },
+    ready: draft !== undefined && error === undefined,
   };
 }
 
@@ -1137,6 +1202,8 @@ export type BuilderEvent =
   | { readonly kind: 'draft-discard' }
   /** From a generatrix's or a diameter's editor: the circle point's editor, coming back with the point made. */
   | { readonly kind: 'add-circle-point' }
+  /** A new point for a segment's end, made in the point's own editor and chosen on the way back. */
+  | { readonly kind: 'chord-add-point' }
   | { readonly kind: 'point-draft'; readonly draft: Partial<Omit<PointDraft, 'editing'>> }
   | { readonly kind: 'point-save' }
   | { readonly kind: 'point-edit'; readonly id: string }

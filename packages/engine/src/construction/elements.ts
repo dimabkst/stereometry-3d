@@ -105,6 +105,20 @@ export interface HelperGeometry {
 const vertexRef = (vertex: BoxVertex): EndRef => ({ kind: 'vertex', vertex });
 const pointRef = (id: string): EndRef => ({ kind: 'point', id });
 
+/** A segment's end given as a vertex of a polyhedron, `v:A`, beside the ids of named points; see `constructionHelperSchema`. */
+export const VERTEX_END = 'v:';
+export const vertexEnd = (vertex: BoxVertex): string => `${VERTEX_END}${vertex}`;
+/** What a segment's end refers to: a vertex, `v:A`, or a named point by its id. */
+export const chordEndRef = (end: string): EndRef =>
+  end.startsWith(VERTEX_END) ? vertexRef(end.slice(VERTEX_END.length) as BoxVertex) : pointRef(end);
+
+/** Where a segment's end is now: a vertex the solid has, or a named point already found; undefined otherwise. */
+function chordEndAt(solid: ConstructionSolid, end: string, known: readonly NamedPoint[]): Vec | undefined {
+  const ref = chordEndRef(end);
+  if (ref.kind === 'vertex') return solid.topology.vertices.includes(ref.vertex) ? solid.vertices[ref.vertex] : undefined;
+  return known.find((entry) => entry.id === ref.id)?.at;
+}
+
 // ---- The solid's elements ----------------------------------------------------------------------------------------------------
 
 export const isEdge = (solid: ConstructionSolid, [p, q]: readonly [BoxVertex, BoxVertex]) =>
@@ -251,8 +265,8 @@ export function edgePointPosition(solid: ConstructionSolid, point: ConstructionP
 /** A round solid's helper, which the points made before it define, not a polyhedron's faces. */
 export const isRoundHelper = <T extends { readonly kind: string }>(
   helper: T,
-): helper is Extract<T, { readonly kind: 'diameter' | 'chord' | 'rim' | 'generator' }> =>
-  helper.kind === 'diameter' || helper.kind === 'chord' || helper.kind === 'rim' || helper.kind === 'generator';
+): helper is Extract<T, { readonly kind: 'diameter' | 'rim' | 'generator' }> =>
+  helper.kind === 'diameter' || helper.kind === 'rim' || helper.kind === 'generator';
 
 export const helperPointId = (helper: Helper, index = 0) =>
   helper.kind === 'midline' ? `${helper.id}${index === 0 ? 'a' : 'b'}` : helper.kind === 'diameter' ? `${helper.id}a` : helper.id;
@@ -367,16 +381,37 @@ function roundHelperGeometry(solid: ConstructionSolid, helper: Helper, known: re
       guide: undefined,
     };
   }
-  if (helper.kind === 'chord') {
-    const [p, q] = helper.ends.map(own);
-    if (p?.at === undefined || q?.at === undefined) return undefined;
-    return { segment: true, from: p.at, to: q.at, ends: [pointRef(p.id), pointRef(q.id)], points: [], guide: undefined };
-  }
   return undefined;
+}
+
+/**
+ * A segment between two points of any solid with a construction: vertices of a polyhedron, the points built on it or a round
+ * solid's own, on any edges, faces or bases. It refers to its ends, so it follows them as they or the solid change.
+ */
+function chordGeometry(
+  solid: ConstructionSolid,
+  helper: Extract<Helper, { kind: 'chord' }>,
+  known: readonly NamedPoint[],
+): HelperGeometry | undefined {
+  const [from, to] = helper.ends.map((end) => chordEndAt(solid, end, known));
+  if (from === undefined || to === undefined) return undefined;
+  return {
+    segment: true,
+    from,
+    to,
+    ends: [chordEndRef(helper.ends[0]), chordEndRef(helper.ends[1])],
+    points: [],
+    guide: undefined,
+  };
 }
 
 export function helperGeometry(solid: ConstructionSolid, helper: Helper, known: readonly NamedPoint[] = []): HelperGeometry {
   const { vertices } = solid;
+  if (helper.kind === 'chord') {
+    const geometry = chordGeometry(solid, helper, known);
+    if (geometry === undefined) throw new Error(`The helper ${helper.id} is not on this solid.`);
+    return geometry;
+  }
   if (isRoundHelper(helper)) {
     const geometry = roundHelperGeometry(solid, helper, known);
     if (geometry === undefined) throw new Error(`The helper ${helper.id} is not on this solid.`);
@@ -466,6 +501,12 @@ export function helperProblem(
   known: readonly NamedPoint[] = [],
 ): HelperProblem | undefined {
   const at = (id: string) => known.find((entry) => entry.id === id);
+  if (draft.kind === 'chord') {
+    const [p, q] = draft.ends.map((end) => chordEndAt(solid, end, known));
+    if (p === undefined || q === undefined) return { code: 'chord-points' };
+    if (draft.ends[0] === draft.ends[1] || length(minus(p, q)) < 1e-9) return { code: 'chord-coincident', ends: draft.ends };
+    return undefined;
+  }
   if (isRoundHelper(draft)) {
     if (axisOf(solid) === undefined) return { code: 'round-only' };
     if (draft.kind === 'rim' && draft.base === 'upper' && solid.cone !== undefined) return { code: 'one-base' };
@@ -483,10 +524,6 @@ export function helperProblem(
       const point = at(draft.through);
       return point?.at !== undefined && onRim(solid, point.at) ? undefined : { code: 'diameter-point' };
     }
-    if (draft.kind !== 'chord') return undefined;
-    const [p, q] = draft.ends.map(at);
-    if (p?.at === undefined || q?.at === undefined) return { code: 'chord-points' };
-    if (p.id === q.id || length(minus(p.at, q.at)) < 1e-9) return { code: 'chord-coincident', ends: [p.id, q.id] };
     return undefined;
   }
   if (axisOf(solid) !== undefined) return { code: 'no-faces' };
@@ -646,21 +683,44 @@ function solidPoints(solid: ConstructionSolid): NamedPoint[] {
   return [];
 }
 
+/** The named points a helper is drawn from: a generatrix's or a diameter's point, a segment's ends that are points. */
+const helperInputs = (helper: Helper): readonly string[] =>
+  helper.kind === 'chord'
+    ? helper.ends.filter((end) => !end.startsWith(VERTEX_END))
+    : helper.kind === 'generator' || helper.kind === 'diameter'
+      ? [helper.through]
+      : [];
+
 /**
  * Every named point, in the order made: the solid's own first, then the points of edges and segments and those helpers made,
- * each found from what was made before it, as a point on a diameter or a segment between points is.
+ * each found from what defines it, as a point on a diameter or a segment between points is. Each waits for the points it is
+ * found from, so that a segment whose end was changed to a point made after it still carries the points built on it; what
+ * never becomes ready, as in a cycle, is found as missing, in the order made.
  */
 export function namedPoints(state: Elements): NamedPoint[] {
   const known = solidPoints(state.solid);
-  const items = [
+  const pending = [
     ...state.points.map((point) => ({ order: idOrder(point.id), point, helper: undefined })),
     ...state.helpers.map((helper) => ({ order: idOrder(helper.id), point: undefined, helper })),
   ].sort((a, b) => a.order - b.order);
-  for (const { point, helper } of items) {
+  const ids = new Set(known.map((point) => point.id));
+  const inputsOf = (item: (typeof pending)[number]): readonly string[] => {
+    if (item.helper !== undefined) return helperInputs(item.helper);
+    const helper = item.point?.segment === undefined ? undefined : findHelper(state, item.point.segment);
+    return helper === undefined ? [] : helperInputs(helper);
+  };
+  const take = ({ point, helper }: (typeof pending)[number]) => {
     if (point !== undefined) known.push(segmentPointOf(state, point, known));
     else if (helper !== undefined && helperValid(state.solid, helper, known)) {
       known.push(...helperGeometry(state.solid, helper, known).points.map((entry) => ({ ...entry, helper: helper.id })));
     }
+    for (const id of [...(point === undefined ? [] : [point.id]), ...(helper === undefined ? [] : helperPointIds(helper))]) {
+      ids.add(id);
+    }
+  };
+  while (pending.length > 0) {
+    const ready = pending.findIndex((item) => inputsOf(item).every((id) => ids.has(id)));
+    take(pending.splice(Math.max(ready, 0), 1)[0] as (typeof pending)[number]);
   }
   return known;
 }

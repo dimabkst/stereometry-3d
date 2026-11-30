@@ -109,7 +109,7 @@ const triangleHelper = z.strictObject({
 
 /**
  * An auxiliary construction by what defines it, recomputed from the solid each time; its labels are those of the points it
- * makes. A chord's ends and a generatrix's or a diameter's `through` are point ids.
+ * makes. A generatrix's or a diameter's `through` is a point id; a chord's ends are point ids or vertices.
  */
 export const constructionHelperSchema = z.union([
   triangleHelper,
@@ -130,7 +130,10 @@ export const constructionHelperSchema = z.union([
     ends: z.tuple([z.string(), z.string()]).readonly(),
     through: idSchema,
   }),
-  /** A segment between two named points, by their ids. */
+  /**
+   * A segment between two points by reference, so that it follows them: each end a named point's id or, for a polyhedron's
+   * vertex, `v:` and its name. Its ends may lie on any edges, faces or bases.
+   */
   z.strictObject({ id: idSchema, kind: z.literal('chord'), ends: z.tuple([idSchema, idSchema]).readonly() }),
   /** A point of a base's circle at the angle φ from +X towards +Y about the base's centre. */
   z.strictObject({

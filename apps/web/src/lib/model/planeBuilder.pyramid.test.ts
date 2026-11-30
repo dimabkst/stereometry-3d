@@ -338,6 +338,7 @@ describe('the earlier constructions of a triangular pyramid', () => {
     expect(new Set(panel.options.map((option) => option.group))).toEqual(new Set(['Вершини', 'Ребра', 'Грані']));
     expect(panel.catalog.map((entry) => entry.label)).toEqual([
       'Точка на ребрі',
+      'Відрізок між точками',
       'Медіана',
       'Висота грані',
       'Бісектриса',

@@ -358,46 +358,110 @@ const LEAST_SHARE = 0.25;
 let ending: (() => void) | undefined;
 onMount(() => () => ending?.());
 
+/** The handle a pointer is over or dragging, which its knob shows as the hover once did. */
+let hotHandle = $state<string | undefined>();
+
+// The knob's drawn radius; a press beyond it, within the larger touch target, that ends as a tap chooses what lies there.
+const KNOB_RADIUS_PX = 9;
+
 /**
  * A handle dragged: the knob follows the pointer along the path the plane allows it, measured move by move where the knob stands
  * now, see `stepsAlong`; summed in multiples of its step from where the drag began, which the page applies to the plane as it was
  * then. Summing small moves follows the knob round its circle, past a half turn too. The camera does not see the drag.
+ *
+ * The press keeps being the drag until it is released or cancelled, wherever the pointer goes: its moves are followed on the
+ * window by its id, so that neither leaving the target nor losing the pointer capture ends it, and a lost capture is only taken
+ * again. Native panning is refused from the very start by the target's `touch-action: none`, which an HTML element honours where
+ * an SVG shape may not, and, for browsers that decide on touch events, by cancelling them while the drag lasts; capture alone
+ * would not stop a page from scrolling. A press that ends as a tap outside the drawn knob chooses the element under it, so that
+ * the larger touch target does not hide the geometry near a knob.
  */
 function dragHandle(event: PointerEvent, handle: (typeof handles)[number]) {
-  if (!event.isPrimary || view.ondrag === undefined) return;
+  if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0) || view.ondrag === undefined) return;
   event.preventDefault();
   event.stopPropagation();
-  const target = event.currentTarget as Element;
-  target.setPointerCapture(event.pointerId);
+  ending?.();
+  const target = event.currentTarget as HTMLElement;
+  const capture = () => {
+    try {
+      if (target.isConnected) target.setPointerCapture(event.pointerId);
+    } catch {
+      // The pointer is gone already: its up or cancel ends the drag.
+    }
+  };
+  capture();
   const box = viewer.getBoundingClientRect();
+  const start = { x: event.clientX, y: event.clientY, time: event.timeStamp };
+  const touch = event.pointerType !== 'mouse';
+  const fromKnob = Math.hypot(event.clientX - box.left - handle.point.x, event.clientY - box.top - handle.point.y);
   let last = { x: event.clientX - box.left, y: event.clientY - box.top };
+  let travelled = 0;
   let steps = 0;
   const ondrag = view.ondrag;
+  hotHandle = handle.id;
   ondrag({ phase: 'start', id: handle.id });
   const move = (next: PointerEvent) => {
     if (next.pointerId !== event.pointerId) return;
+    next.preventDefault();
     const point = { x: next.clientX - box.left, y: next.clientY - box.top };
+    travelled = Math.max(travelled, Math.hypot(next.clientX - start.x, next.clientY - start.y));
     const delta = stepsAlong(handle.id, readCamera(viewer as ViewerElement), point.x - last.x, point.y - last.y);
     last = point;
     if (delta === 0) return;
     steps += delta;
     ondrag({ phase: 'move', id: handle.id, steps });
   };
-  const end = (next?: PointerEvent) => {
-    if (next !== undefined && next.pointerId !== event.pointerId) return;
-    target.removeEventListener('pointermove', move as EventListener);
-    target.removeEventListener('pointerup', end as EventListener);
-    target.removeEventListener('pointercancel', end as EventListener);
-    target.removeEventListener('lostpointercapture', end as EventListener);
-    if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
-    ending = undefined;
-    ondrag({ phase: 'end', id: handle.id });
+  const blockTouch = (next: TouchEvent) => {
+    if (next.cancelable) next.preventDefault();
   };
-  ending = () => end();
-  target.addEventListener('pointermove', move as EventListener);
-  target.addEventListener('pointerup', end as EventListener);
-  target.addEventListener('pointercancel', end as EventListener);
-  target.addEventListener('lostpointercapture', end as EventListener);
+  const lost = () => {
+    // Still pressed: the drag goes on, its moves followed on the window; capture again where the target still stands.
+    if (ending !== undefined) capture();
+  };
+  const listeners: [EventTarget, string, EventListener, AddEventListenerOptions][] = [
+    [window, 'pointermove', move as EventListener, { capture: true, passive: false }],
+    [window, 'pointerup', ((next: PointerEvent) => end(next, true)) as EventListener, { capture: true }],
+    [window, 'pointercancel', ((next: PointerEvent) => end(next, false)) as EventListener, { capture: true }],
+    [window, 'touchmove', blockTouch as EventListener, { capture: true, passive: false }],
+    [window, 'blur', (() => end(undefined, false)) as EventListener, {}],
+    [target, 'lostpointercapture', lost, {}],
+  ];
+  function end(next: PointerEvent | undefined, released: boolean) {
+    if (next !== undefined && next.pointerId !== event.pointerId) return;
+    for (const [on, type, listener, options] of listeners) on.removeEventListener(type, listener, options);
+    ending = undefined;
+    hotHandle = undefined;
+    try {
+      if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+    } catch {
+      // Released with the pointer already.
+    }
+    ondrag({ phase: 'end', id: handle.id });
+    const tap =
+      released &&
+      next !== undefined &&
+      travelled <= TAP_SLOP_PX[touch ? 'touch' : 'mouse'] &&
+      next.timeStamp - start.time <= TAP_MS &&
+      fromKnob > KNOB_RADIUS_PX + 2;
+    if (tap) {
+      const pick = pickAt({ x: next.clientX - box.left, y: next.clientY - box.top }, touch);
+      if (pick !== undefined) onpick(pick);
+    }
+  }
+  ending = () => end(undefined, false);
+  for (const [on, type, listener, options] of listeners) on.addEventListener(type, listener, options);
+}
+
+/**
+ * Cancels a touch that starts on a handle's target, so that a browser deciding on touch events never begins to pan the page, the
+ * sidebar or the camera; the pointer events, which drive the drag, still come.
+ */
+function holdTouch(node: HTMLElement) {
+  const hold = (event: TouchEvent) => {
+    if (event.cancelable) event.preventDefault();
+  };
+  node.addEventListener('touchstart', hold, { passive: false });
+  return { destroy: () => node.removeEventListener('touchstart', hold) };
 }
 
 const HANDLE_TITLES: Readonly<Record<string, string>> = {
@@ -536,22 +600,18 @@ const HANDLE_TITLES: Readonly<Record<string, string>> = {
   {#if selectedAt !== undefined}
     <circle class="pending" cx={selectedAt.x} cy={selectedAt.y} r="16" />
   {/if}
-  <!-- The handles: the only parts of the drawing that take the pointer, so that dragging one moves the plane, not the camera. -->
+  <!-- The handles' knobs, drawn only: each takes the pointer through its target above the drawing. -->
   {#each handles as handle (handle.id)}
     <g class={['handle', handle.id.startsWith('move') ? 'move' : 'turn', handle.id === 'move-second' && 'second']}>
       <line class="handle-stem" x1={handle.from.x} y1={handle.from.y} x2={handle.point.x} y2={handle.point.y} />
       <circle
-        class="handle-knob"
+        class={['handle-knob', hotHandle === handle.id && 'hot']}
         cx={handle.point.x}
         cy={handle.point.y}
-        r="9"
+        r={KNOB_RADIUS_PX}
         data-handle={handle.id}
         data-position={view.geometry.points[handle.at]?.join(' ')}
-        role="presentation"
-        onpointerdown={(event) => dragHandle(event, handle)}
-      >
-        <title>{HANDLE_TITLES[handle.id]}</title>
-      </circle>
+      />
     </g>
   {/each}
 </svg>
@@ -575,6 +635,27 @@ const HANDLE_TITLES: Readonly<Record<string, string>> = {
       <PointLabel text="φ = 0°" tone="hidden" />
     </span>
   {/if}
+</div>
+<!-- The handles' targets: the only parts of the overlay that take the pointer, so that dragging one moves the plane, not the
+     camera or the page. HTML elements, larger than the knobs for a finger, centred on them. -->
+<div class="handle-targets">
+  {#each handles as handle (handle.id)}
+    <div
+      class="handle-target"
+      style:transform={`translate(${handle.point.x}px, ${handle.point.y}px)`}
+      data-handle-target={handle.id}
+      title={HANDLE_TITLES[handle.id]}
+      role="presentation"
+      use:holdTouch
+      onpointerdown={(event) => dragHandle(event, handle)}
+      onpointerenter={(event) => {
+        if (event.pointerType === 'mouse' && ending === undefined) hotHandle = handle.id;
+      }}
+      onpointerleave={() => {
+        if (ending === undefined) hotHandle = undefined;
+      }}
+    ></div>
+  {/each}
 </div>
 
 <style>
@@ -801,9 +882,6 @@ const HANDLE_TITLES: Readonly<Record<string, string>> = {
     fill: var(--color-surface-raised);
     stroke: var(--section-line);
     stroke-width: 3px;
-    cursor: grab;
-    pointer-events: auto;
-    touch-action: none;
   }
 
   .handle.turn .handle-knob {
@@ -814,10 +892,47 @@ const HANDLE_TITLES: Readonly<Record<string, string>> = {
     stroke: var(--second-line);
   }
 
-  .handle-knob:hover,
-  .handle-knob:active {
+  .handle-knob.hot {
     stroke: var(--color-accent);
+  }
+
+  .handle-targets {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  /*
+   * A zero-size anchor at the knob's centre, its target centred on it: a little larger than the knob for a mouse, a finger's
+   * width on a touch screen. No native panning or zooming starts on it.
+   */
+  .handle-target {
+    --handle-target-size: 24px;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--handle-target-size);
+    height: var(--handle-target-size);
+    margin: calc(var(--handle-target-size) / -2) 0 0 calc(var(--handle-target-size) / -2);
+    border-radius: 50%;
+    cursor: grab;
+    pointer-events: auto;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .handle-target:active {
     cursor: grabbing;
+  }
+
+  @media (any-pointer: coarse) {
+    .handle-target {
+      --handle-target-size: 44px;
+    }
   }
 
 </style>

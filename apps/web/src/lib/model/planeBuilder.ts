@@ -9,6 +9,7 @@ import {
   type ConstructionSolid,
   type ConstructionState,
   chooseAlternative as chooseEngineAlternative,
+  chordEndRef,
   dependentsOf,
   diagonalPlace,
   type Element,
@@ -225,6 +226,10 @@ const RIM_WORDS = { lower: 'нижньої', upper: 'верхньої' } as cons
 const endName = (ref: EndRef, points: readonly { readonly id: string; readonly name: string }[]) =>
   ref.kind === 'vertex' ? vertexName(ref.vertex) : (points.find((point) => point.id === ref.id)?.name ?? '?');
 
+/** The letter of a segment's end as a helper stores it: a vertex `v:A`, or a named point's id. */
+export const chordEndName = (end: string, points: readonly { readonly id: string; readonly name: string }[]) =>
+  endName(chordEndRef(end), points);
+
 function detailOf(solid: BuilderSolid, role: PointRole, name: string, points: readonly NamedPoint[]): string {
   switch (role.kind) {
     case 'apex':
@@ -383,6 +388,8 @@ export function helperTitle(state: Elements, helper: Helper, points: readonly Na
     }
     if (helper.kind === 'generator') return `Твірна ${from}${to}`;
     if (helper.kind === 'diameter') return `Діаметр основи ${from}${to}`;
+    if (solid.cylinder === undefined && solid.cone === undefined)
+      return `Відрізок ${from}${to}${polyhedronChordNote(state, helper)}`;
     return `Відрізок ${from}${to} — ${ROUND_SEGMENT_KINDS[roundSegmentKind(solid, shape.from, shape.to)]}`;
   }
   if (shape === undefined) {
@@ -395,6 +402,17 @@ export function helperTitle(state: Elements, helper: Helper, points: readonly Na
   const face = faceTitle(solid, helper.face);
   if (helper.kind === 'midline') return `Середня лінія ${from}${to} трикутника ${face}, ∥ ${segmentName(helper.side)}`;
   return `${HELPER_NOUNS[helper.kind]} ${from}${to} трикутника ${face}`;
+}
+
+/**
+ * A polyhedron's segment between two of its vertices lies on an edge or a diagonal, which it stays apart from: it is no face's
+ * boundary, so a trace's angle is never measured from it. Said beside its name.
+ */
+function polyhedronChordNote(state: Elements, helper: Extract<Helper, { kind: 'chord' }>): string {
+  const [p, q] = helper.ends.map(chordEndRef);
+  if (p?.kind !== 'vertex' || q?.kind !== 'vertex') return '';
+  const kind = segmentKindOf(state.solid, [p.vertex, q.vertex]);
+  return kind === 'edge' ? ' (уздовж ребра)' : ' (уздовж діагоналі)';
 }
 
 const findHelper = (state: Pick<BuilderState, 'helpers'>, id: string) => state.helpers.find((helper) => helper.id === id);
@@ -644,10 +662,13 @@ export function helperProblemText(state: Elements, problem: HelperProblem): stri
     case 'triangle-vertex':
       return `Оберіть вершину трикутника ${faceTitle(state.solid, problem.face)}.`;
     case 'chord-points':
-      return 'Оберіть дві побудовані точки.';
+      return 'Оберіть обидва кінці відрізка серед наявних точок.';
     case 'chord-coincident': {
-      const [p, q] = problem.ends.map((id) => namedPoint(state, id)?.name ?? '?');
-      return `Точки ${p} і ${q} збігаються: відрізка між ними немає.`;
+      const points = namedPoints(state);
+      const [p, q] = problem.ends.map((end) => chordEndName(end, points));
+      return p === q
+        ? `Кінці відрізка збігаються: це та сама точка ${p}.`
+        : `Точки ${p} і ${q} збігаються: відрізка між ними немає.`;
     }
   }
 }
@@ -1031,6 +1052,55 @@ export function addHelper(state: BuilderState, draft: HelperDraft): BuilderState
     nextId: state.nextId + 1,
     notice: undefined,
   };
+}
+
+/**
+ * The points a segment helper's ends may not be: those built on it and everything drawn from them, which would make the segment
+ * defined by itself.
+ */
+export function chordDependents(state: Pick<BuilderState, 'points' | 'helpers'>, id: string): ReadonlySet<string> {
+  const points = new Set<string>();
+  const helpers = new Set<string>([id]);
+  for (let grown = true; grown; ) {
+    grown = false;
+    for (const helper of helpers) {
+      for (const dependent of dependentsOf(state, helper, [...points])) {
+        const set = dependent.kind === 'point' ? points : helpers;
+        if (!set.has(dependent.id)) {
+          set.add(dependent.id);
+          grown = true;
+        }
+      }
+    }
+    for (const helperId of helpers) {
+      const helper = findHelper(state, helperId);
+      for (const pointId of helper === undefined || helperId === id ? [] : helperPointIds(helper)) {
+        if (!points.has(pointId)) {
+          points.add(pointId);
+          grown = true;
+        }
+      }
+    }
+  }
+  return points;
+}
+
+/** A segment's ends changed: its id kept, so that every condition and point built on it follows, as they refer to it. */
+export function editChord(state: BuilderState, id: string, ends: readonly [string, string]): BuilderState {
+  const helper = findHelper(state, id);
+  if (helper?.kind !== 'chord') return state;
+  const own = chordDependents(state, id);
+  if (ends.some((end) => own.has(end))) {
+    return { ...state, notice: 'Кінцем відрізка не може бути точка, побудована на ньому самому.' };
+  }
+  const problem = helperProblem(state, { kind: 'chord', ends });
+  if (problem !== undefined) return { ...state, notice: problem };
+  return settled({
+    ...state,
+    helpers: state.helpers.map((entry) => (entry.id === id ? { ...helper, ends } : entry)),
+    selected: { kind: 'helper', id },
+    notice: undefined,
+  });
 }
 
 /** A point of a base circle turned to another angle φ: its name kept, every condition and point built on it following. */

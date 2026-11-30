@@ -3,11 +3,13 @@ import { THREE_MF_MEDIA_TYPE } from '@diploma-3d/engine';
 import {
   type ConstructionKind,
   type ConstructionShape,
+  chordEndRef,
   constructionOf,
   constructionSolidOf,
   isConstructionShape,
   resolvedState,
   triangleFaces,
+  vertexEnd,
 } from '@diploma-3d/engine/construction';
 import { type BoxSegment, type BoxVertex, type ShapeKind } from '@diploma-3d/schema';
 import { untrack } from 'svelte';
@@ -68,6 +70,7 @@ import {
   type BuilderState,
   chooseAlternative,
   editAngle,
+  editChord,
   editConditionEdge,
   editNumber,
   editPoint,
@@ -96,6 +99,8 @@ import {
   type BuilderTools,
   builderOverlay,
   builderPanel,
+  chordDraftFor,
+  chordEndFor,
   editsElement,
   handleAmount,
   helperDraftOf,
@@ -581,17 +586,31 @@ function builderView(state: BuilderState) {
         ? tool === 'midline'
           ? faceSides
           : []
-        : tool === 'diagonal'
+        : tool === 'diagonal' || tool === 'chord'
           ? []
           : tool === 'point'
-            ? edges
+            ? [...edges, ...segments.map(({ key }) => key)]
             : [...edges, ...drawn.map(({ key }) => key), ...segments.map(({ key }) => key)],
     faceTargets: !picking ? [] : triangle ? [...triangleFaces(state.solid)] : tool !== undefined ? [] : [...topology.faceNames],
-    pointTargets: !picking || tool !== undefined ? [] : overlay.points.map(({ id }) => id),
-    selectedPoint: selected?.kind === 'vertex' ? selected.vertex : selected?.kind === 'point' ? selected.id : undefined,
+    pointTargets: !picking || (tool !== undefined && tool !== 'chord') ? [] : overlay.points.map(({ id }) => id),
+    // A segment's first end, while its second is awaited, is marked as an element chosen is.
+    selectedPoint:
+      tool === 'chord' && builderTools.chordDraft.from !== ''
+        ? endTarget(builderTools.chordDraft.from)
+        : selected?.kind === 'vertex'
+          ? selected.vertex
+          : selected?.kind === 'point'
+            ? selected.id
+            : undefined,
     ondrag: dragBuilderHandle,
   };
 }
+
+/** A segment's end as the view marks it: a vertex by its name, a point by its id. */
+const endTarget = (end: string) => {
+  const ref = chordEndRef(end);
+  return ref.kind === 'vertex' ? ref.vertex : ref.id;
+};
 
 /**
  * The construction view of the ball's builder: its guides, O and the points built, the diameters and segments, the plane and its
@@ -642,9 +661,14 @@ function buildSphereHelper(tools: BuilderTools) {
     updateBuilder((state) => ({ ...state, notice: draft.error }));
     return;
   }
-  const editing = tools.sphereDraft.editing;
+  const editing = draft.kind === 'chord' ? tools.chordDraft.editing : tools.sphereDraft.editing;
   const view = activeView(builder);
-  const next = editing !== undefined && draft.kind === 'rim' ? editRim(view, editing, draft.azimuth) : addHelper(view, draft);
+  const next =
+    editing !== undefined && draft.kind === 'rim'
+      ? editRim(view, editing, draft.azimuth)
+      : editing !== undefined && draft.kind === 'chord'
+        ? editChord(view, editing, draft.ends)
+        : addHelper(view, draft);
   updateBuilder(() => next);
   const refused = next.notice !== undefined && next.selected?.kind !== 'helper';
   if (refused) {
@@ -656,20 +680,36 @@ function buildSphereHelper(tools: BuilderTools) {
   const made = next.selected?.kind === 'helper' ? next.selected.id : undefined;
   builderTools =
     tools.returnTo !== undefined && draft.kind === 'rim'
-      ? {
-          ...tools,
-          tool: tools.returnTo.tool,
-          sphereDraft: { ...tools.returnTo.sphereDraft, through: made ?? tools.returnTo.sphereDraft.through },
-          returnTo: undefined,
-        }
-      : { ...tools, tool: undefined, sphereDraft: sphereDraftFor(), chordDraft: { from: '', to: '' } };
+      ? backWithPoint(tools, made)
+      : { ...tools, tool: undefined, sphereDraft: sphereDraftFor(), chordDraft: chordDraftFor() };
 }
 
-/** The editor that opened the circle point's editor, back with its draft as it was; none else. */
+/**
+ * The editor that opened a point's editor, back with its draft as it was and, where the point was made, that point chosen in
+ * it: a generatrix's or a diameter's point, or the segment's end it was made for, the other end kept.
+ */
+function backWithPoint(tools: BuilderTools, made: string | undefined): BuilderTools {
+  const parent = tools.returnTo;
+  if (parent === undefined) return { ...tools, tool: undefined };
+  if (parent.tool === 'chord') {
+    return {
+      ...tools,
+      tool: 'chord',
+      chordDraft: made === undefined ? parent.chordDraft : { ...parent.chordDraft, [parent.end]: made },
+      returnTo: undefined,
+    };
+  }
+  return {
+    ...tools,
+    tool: parent.tool,
+    sphereDraft: made === undefined ? parent.sphereDraft : { ...parent.sphereDraft, through: made },
+    returnTo: undefined,
+  };
+}
+
+/** The editor that opened a point's editor, back with its draft as it was; none else. */
 const backToParent = (tools: BuilderTools): BuilderTools | undefined =>
-  tools.returnTo === undefined
-    ? undefined
-    : { ...tools, tool: tools.returnTo.tool, sphereDraft: tools.returnTo.sphereDraft, returnTo: undefined };
+  tools.returnTo === undefined ? undefined : backWithPoint(tools, undefined);
 
 /** A handle dragged: the plane as the drag began, moved or turned by the whole drag so far. */
 function dragBuilderHandle(drag: HandleDrag) {
@@ -729,13 +769,20 @@ function pickForBuilder(pick: ConstructionPick) {
     return;
   }
   if (tool === 'chord') {
-    if (pick.kind !== 'point') return;
-    const { from } = builderTools.chordDraft;
-    if (from === '' || from === pick.id) {
-      builderTools = { ...builderTools, chordDraft: { from: from === '' ? pick.id : '', to: '' } };
+    // An end is a vertex of a polyhedron or any point there is; the second one tapped makes the segment, or changes it.
+    const end = pick.kind === 'point' ? pick.id : pick.kind === 'vertex' ? vertexEnd(pick.vertex) : undefined;
+    if (end === undefined) return;
+    const { from, to, editing } = builderTools.chordDraft;
+    // Changing a segment with both ends set, a tap starts its ends anew; the second tap saves it.
+    if (editing !== undefined && to !== '') {
+      builderTools = { ...builderTools, chordDraft: { from: end, to: '', editing } };
       return;
     }
-    buildSphereHelper({ ...builderTools, chordDraft: { from, to: pick.id } });
+    if (from === '' || from === end) {
+      builderTools = { ...builderTools, chordDraft: { from: from === '' ? end : '', to: '', editing } };
+      return;
+    }
+    buildSphereHelper({ ...builderTools, chordDraft: { from, to: end, editing } });
     return;
   }
   if (tool === 'point' && (builder?.solid.cylinder !== undefined || builder?.solid.cone !== undefined)) {
@@ -748,8 +795,16 @@ function pickForBuilder(pick: ConstructionPick) {
     if (pick.kind === 'edge') {
       builderTools = {
         ...builderTools,
-        pointDraft: { ...builderTools.pointDraft, edge: canonicalSegment(segmentOf(pick.edge)) },
+        pointDraft: {
+          ...builderTools.pointDraft,
+          edge: canonicalSegment(segmentOf(pick.edge)),
+          segment: undefined,
+          reversed: undefined,
+        },
       };
+    } else if (pick.kind === 'helper') {
+      // A polyhedron's auxiliary segment carries points as an edge does.
+      builderTools = { ...builderTools, pointDraft: { ...builderTools.pointDraft, segment: pick.id, reversed: false } };
     }
     return;
   }
@@ -804,7 +859,7 @@ const freshDrafts = (tools: BuilderTools): BuilderTools => ({
   pointDraft: { ...tools.pointDraft, editing: undefined },
   helperDraft: initialTools().helperDraft,
   sphereDraft: sphereDraftFor(),
-  chordDraft: { from: '', to: '' },
+  chordDraft: chordDraftFor(),
 });
 
 /** What the builder's panel asks for. */
@@ -891,6 +946,21 @@ function onBuilder(event: BuilderEvent) {
     case 'draft-discard':
       builderTools = { ...freshDrafts(builderTools), tool: undefined };
       return;
+    case 'chord-add-point': {
+      // A point for the segment's empty end, or its second: a round solid's on a circle, a polyhedron's on an edge.
+      if (builderTools.tool !== 'chord') return;
+      const round = current.solid.cylinder !== undefined || current.solid.cone !== undefined;
+      const returnTo = { tool: 'chord' as const, chordDraft: builderTools.chordDraft, end: chordEndFor(builderTools.chordDraft) };
+      builderTools = round
+        ? { ...builderTools, tool: 'rim', sphereDraft: sphereDraftFor(), returnTo }
+        : {
+            ...builderTools,
+            tool: 'point',
+            pointDraft: { ...builderTools.pointDraft, editing: undefined, segment: undefined, reversed: undefined },
+            returnTo,
+          };
+      return;
+    }
     case 'add-circle-point': {
       const { tool } = builderTools;
       if (tool !== 'generator' && tool !== 'diameter') return;
@@ -912,8 +982,12 @@ function onBuilder(event: BuilderEvent) {
         updateBuilder((state) => ({ ...state, notice: share.error }));
         return;
       }
-      updateBuilder((state) => (editing === undefined ? addPoint(state, draft) : editPoint(state, editing, draft)));
-      builderTools = { ...builderTools, tool: undefined };
+      const next = editing === undefined ? addPoint(builder, draft) : editPoint(builder, editing, draft);
+      updateBuilder(() => next);
+      // A point made for a segment's end: back to the segment's editor, the point chosen there.
+      const made = editing === undefined && next.selected?.kind === 'point' ? next.selected.id : undefined;
+      builderTools =
+        builderTools.returnTo?.tool === 'chord' ? backWithPoint(builderTools, made) : { ...builderTools, tool: undefined };
       return;
     }
     case 'point-edit': {
@@ -975,6 +1049,15 @@ function onBuilder(event: BuilderEvent) {
       return;
     case 'helper-edit': {
       const helper = current.helpers.find((entry) => entry.id === event.id);
+      if (helper?.kind === 'chord') {
+        builderTools = {
+          ...freshDrafts(builderTools),
+          tool: 'chord',
+          chordDraft: { from: helper.ends[0], to: helper.ends[1], editing: helper.id },
+        };
+        picking(true);
+        return;
+      }
       if (helper?.kind !== 'rim') return;
       builderTools = {
         ...freshDrafts(builderTools),

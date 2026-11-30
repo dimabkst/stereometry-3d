@@ -211,12 +211,17 @@ describe('D: a scalene triangular prism, right and oblique', () => {
     expect(catalogOf(solid).map((entry) => entry.label)).toEqual([
       'Точка на ребрі',
       'Діагональ',
+      'Відрізок між точками',
       'Медіана',
       'Висота грані',
       'Бісектриса',
       'Середня лінія',
     ]);
-    expect(catalogOf(regularPrism(4)).map((entry) => entry.label)).toEqual(['Точка на ребрі', 'Діагональ']);
+    expect(catalogOf(regularPrism(4)).map((entry) => entry.label)).toEqual([
+      'Точка на ребрі',
+      'Діагональ',
+      'Відрізок між точками',
+    ]);
     // A median is a triangle's: on a quadrilateral face it is refused, not drawn under a triangle's name.
     expect(addHelper(started(solid), { kind: 'median', face: 'ABB1A1', vertex: 'A' }).notice).toBe('Оберіть трикутну грань.');
   });

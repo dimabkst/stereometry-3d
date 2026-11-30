@@ -62,7 +62,11 @@ const commit = $derived.by((): { label: string; ready: boolean; event: BuilderEv
   if (panel.triangleTool !== undefined)
     return { label: 'Побудувати', ready: panel.triangleTool.ready, event: { kind: 'helper-build' } };
   if (panel.chordTool !== undefined)
-    return { label: 'Побудувати відрізок', ready: panel.chordTool.ready, event: { kind: 'chord-build' } };
+    return {
+      label: panel.chordTool.editing ? 'Зберегти відрізок' : 'Побудувати відрізок',
+      ready: panel.chordTool.ready,
+      event: { kind: 'chord-build' },
+    };
   const sphere = panel.sphereTool;
   if (sphere !== undefined)
     return {
@@ -227,6 +231,16 @@ $effect(() => {
           options={[{ value: '', label: 'Не вибрано', disabled: true }, ...chord.options]}
         />
       </Field>
+      <!-- A point made here, in the point's own editor, comes back as the end named beside the button; the other end stays. -->
+      <div class="orientation">
+        <Button variant="secondary" onclick={() => onevent({ kind: 'chord-add-point' })}>Нова точка</Button>
+        <span class="hint">
+          {chord.newPoint.label.toLowerCase()} — стане {chord.newPoint.end === 'from' ? 'першим' : 'другим'} кінцем
+        </span>
+      </div>
+      {#if chord.error !== undefined}
+        <p class="error" role="alert">{chord.error}</p>
+      {/if}
     {/if}
 
     {#if editor.tool === 'point'}
@@ -238,7 +252,11 @@ $effect(() => {
             (key: string) =>
               onevent({
                 kind: 'point-draft',
-                draft: panel.segmentPoints ? { segment: key, reversed: false } : { edge: key.split('-') as never },
+                // A polyhedron's edge is `P-Q`; any other value is a segment's id, which carries points as an edge does.
+                draft:
+                  panel.segmentPoints || !key.includes('-')
+                    ? { segment: key, reversed: false }
+                    : { edge: key.split('-') as never, segment: undefined, reversed: undefined },
               })
           }
           options={panel.segmentPoints ? [{ value: '', label: 'Не вибрано', disabled: true }, ...panel.edges] : panel.edges}
@@ -251,7 +269,10 @@ $effect(() => {
           onclick={() =>
             onevent({
               kind: 'point-draft',
-              draft: panel.segmentPoints ? { reversed: draft.reversed !== true } : { edge: [draft.edge[1], draft.edge[0]] },
+              draft:
+                panel.segmentPoints || draft.segment !== undefined
+                  ? { reversed: draft.reversed !== true }
+                  : { edge: [draft.edge[1], draft.edge[0]] },
             })}
         >
           Поміняти кінці
