@@ -100,7 +100,8 @@ const triangleArea = (mesh: TriangleMesh, triangle: number) => Math.hypot(...tri
 const corners = (mesh: TriangleMesh, triangle: number) => triangleAt(mesh, triangle).map((vertex) => vertexAt(mesh, vertex));
 const wholeVolume = () => (generateModel(kernel, { shape: ball, scale }).solids[0] as Solid).measurements.volume;
 
-const OFFSETS = [-80, -50, -25, 0, 25, 50, 80];
+// 45 % is the coverage audit's case S06: the cut circle of radius √(1 − 0,45²)·r.
+const OFFSETS = [-80, -50, -25, 0, 25, 45, 50, 80];
 
 describe('the polyhedron behind the plan', () => {
   it.each([80, 200, 1000])(
