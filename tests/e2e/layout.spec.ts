@@ -12,21 +12,27 @@ import {
   type ModelViewerElement,
   modelViewer,
   openAllSections,
+  openFigureScreen,
   openSection,
+  openSectionScreen,
   parameterSection,
   previewPlace,
   previewViewport,
+  problemAction,
+  sectionBar,
+  sectionStatus,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 const sidebar = (page: Page) => page.getByRole('complementary', { name: 'Налаштування моделі' });
 /** The element inside the rounded outline that scrolls the controls in the two-column layout. */
-const sidebarScroller = (page: Page) => sidebar(page).locator('.controls-scroll');
+const sidebarScroller = (page: Page) => sidebar(page).locator('.controls-scroll').filter({ visible: true });
 
 /** Whether the element can scroll its content: overflow other than visible or clip makes it a scroll container. */
 const isScrollContainer = (locator: Locator) =>
   locator.evaluate((element) => ['auto', 'scroll', 'hidden'].includes(getComputedStyle(element).overflowY));
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 const fitButton = (page: Page) => page.getByRole('button', { name: 'Вписати модель', exact: true });
 const TRAPEZOID_PRISM = 'Призма · 40 × 20 × 80 мм';
 
@@ -100,7 +106,7 @@ async function selectTrapezoidPrism(page: Page): Promise<void> {
   await expectPreviewOf(page, 'Куб · 80 × 80 × 80 мм');
   await shapeSelect(page).selectOption({ label: 'Призма' });
   await openSection(page, 'Основа');
-  await entry(page, 'Тип основи').selectOption({ label: 'Трапеція' });
+  await (await entry(page, 'Тип основи')).selectOption({ label: 'Трапеція' });
   // In one column, opening the group may scroll the preview away; model-viewer loads a model only while it is on screen.
   await page.evaluate(() => window.scrollTo(0, 0));
   await expectPreviewOf(page, TRAPEZOID_PRISM);
@@ -201,7 +207,7 @@ test.describe('desktop workspace at 1366 × 768', () => {
     expect(await sidebarScroller(page).evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
 
-    await entry(page, 'Зміщення Y').scrollIntoViewIfNeeded();
+    await (await entry(page, 'Зміщення Y')).scrollIntoViewIfNeeded();
     expect(await sidebarScroller(page).evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     expect(await windowBox(previewViewport(page))).toEqual(reference);
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
@@ -243,21 +249,21 @@ test.describe('desktop workspace at 1366 × 768', () => {
     const reference = await previewPlace(page);
 
     // An invalid height: the old model is dimmed, no dimensions or download are offered, and the field is named.
-    await entry(page, 'Висота AA₁').fill('5');
-    await expect(page.getByText('Допустимі значення — від 0,25 до 4.')).toBeVisible();
+    await (await entry(page, 'Висота AA₁')).fill('5');
+    await expect(page.getByText('Допустимі значення — від 0,25 до 4.').first()).toBeVisible();
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
     await expect(dimensionsLine(page)).toHaveText('Габарити: — мм');
     await expect(downloadButton(page)).toBeDisabled();
-    await expect(previewViewport(page).getByRole('button', { name: 'Висота AA₁' })).toBeVisible();
+    await expect(problemAction(page, 'Висота AA₁')).toBeVisible();
     expect(await previewPlace(page)).toEqual(reference);
 
     // Corrected: h = a with b = t = a/2 gives a = h = 80 mm, a box of 80 × 40 × 80 mm.
-    await entry(page, 'Висота AA₁').fill('1');
+    await (await entry(page, 'Висота AA₁')).fill('1');
     await expectPreviewOf(page, 'Призма · 80 × 40 × 80 мм');
     expect(await previewPlace(page)).toEqual(reference);
 
     // The tilt widens the box to 1,5a: a = 160/3 mm.
-    await entry(page, 'Зміщення X').fill('0,5');
+    await (await entry(page, 'Зміщення X')).fill('0,5');
     await expect(parameterSection(page, 'Нахил').locator('summary')).toContainText('похила');
     await expectPreviewOf(page, 'Призма · 80 × 26,7 × 53,3 мм');
     expect(await previewPlace(page)).toEqual(reference);
@@ -268,7 +274,8 @@ test.describe('desktop workspace at 1366 × 768', () => {
     // Back to the cube: one short line replaces the groups but its optional section, and everything describes the cube.
     await shapeSelect(page).selectOption({ label: 'Куб' });
     await expectPreviewOf(page, 'Куб · 80 × 80 × 80 мм');
-    await expect(sidebar(page).locator('summary')).toHaveText([/^Переріз\s*немає/]);
+    await expect(sidebar(page).locator('summary')).toHaveCount(0);
+    await expect(sectionStatus(page)).toHaveText(/^Переріз\s*немає/);
     expect(await previewPlace(page)).toEqual(reference);
     await expectWholeModel(page);
     const cube = await downloadThreeMf(page);
@@ -308,14 +315,14 @@ test.describe('desktop workspace at 1366 × 768', () => {
 
     // Opening and scrolling the sidebar leaves the camera alone.
     await openAllSections(page);
-    await entry(page, 'Зміщення Y').scrollIntoViewIfNeeded();
+    await (await entry(page, 'Зміщення Y')).scrollIntoViewIfNeeded();
     const afterSidebar = await orbit(page);
     expect(afterSidebar.theta).toBeCloseTo(turned.theta, 6);
     expect(afterSidebar.phi).toBeCloseTo(turned.phi, 6);
     expect(afterSidebar.radius).toBeCloseTo(turned.radius, 6);
 
     // Editing a parameter keeps the direction.
-    await entry(page, 'Висота AA₁').fill('1,5');
+    await (await entry(page, 'Висота AA₁')).fill('1,5');
     // h = 1,5a: a = 160/3 mm.
     await expectPreviewOf(page, 'Призма · 53,3 × 26,7 × 80 мм');
     await expect.poll(async () => (await orbit(page)).theta).toBeCloseTo(turned.theta, 3);
@@ -344,23 +351,25 @@ test.describe('desktop workspace at 1366 × 768', () => {
     const openGroups = sidebar(page).locator('details[open] > summary');
     await page.goto('/');
     await expectPreviewOf(page, 'Куб · 80 × 80 × 80 мм');
-    await expect(sidebar(page).locator('summary')).toHaveText([/^Переріз\s*немає/]);
+    await expect(sidebar(page).locator('summary')).toHaveCount(0);
+    await expect(sectionStatus(page)).toHaveText(/^Переріз\s*немає/);
     await expect(openGroups).toHaveCount(0);
 
     // Headings and their summaries stay in view.
     await shapeSelect(page).selectOption({ label: 'Призма' });
     await expectPreviewOf(page, 'Призма · 40 × 34,6 × 80 мм');
-    await expect(sidebar(page).locator('summary')).toHaveText([/^Основа/, /^Висота/, /^Нахил\s*пряма/, /^Переріз\s*немає/]);
+    await expect(sidebar(page).locator('summary')).toHaveText([/^Основа/, /^Висота/, /^Нахил\s*пряма/]);
+    await expect(sectionStatus(page)).toHaveText(/^Переріз\s*немає/);
     await expect(openGroups).toHaveCount(0);
 
     // An opened group stays open while its values change, the model is rebuilt, the camera turns and other controls are used.
     await openSection(page, 'Нахил');
-    await entry(page, 'Зміщення X').fill('0,5');
+    await (await entry(page, 'Зміщення X')).fill('0,5');
     await expect(parameterSection(page, 'Нахил').locator('summary')).toContainText('похила');
     await expect(dimensionsLine(page)).not.toHaveText('Габарити: 40 × 34,6 × 80 мм');
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
     await openSection(page, 'Основа');
-    await entry(page, 'Тип основи').selectOption({ label: 'Трапеція' });
+    await (await entry(page, 'Тип основи')).selectOption({ label: 'Трапеція' });
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
     const box = await windowBox(previewViewport(page));
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -370,24 +379,20 @@ test.describe('desktop workspace at 1366 × 768', () => {
     await fitButton(page).click();
     await expect(openGroups).toHaveText([/^Основа/, /^Нахил/]);
 
-    // A section's own group starts collapsed too, the others stay as they are. Its construction picks on the model until
-    // the group is collapsed, which keeps the choice.
+    // A section has a screen of its own: added, it opens there, picking on the model; back on the figure's screen the picking
+    // ends, the section and the groups as they were; its entry reopens it without the picking.
     const overlay = previewViewport(page).locator('svg.overlay');
-    await openSection(page, 'Переріз');
-    await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно грані' });
-    await expect(parameterSection(page, 'Кріплення')).toHaveCount(1);
-    await expect(openGroups).toHaveText([/^Основа/, /^Нахил/, /^Переріз/]);
-    await sidebar(page)
-      .getByRole('button', { name: /^Грань/ })
-      .click();
+    await sidebar(page).getByRole('button', { name: 'Додати переріз', exact: true }).click();
+    await expect(sectionBar(page)).toBeVisible();
     await expect(overlay).toHaveCount(1);
-    await parameterSection(page, 'Переріз').locator('summary').click();
+    await openFigureScreen(page);
     await expect(overlay).toHaveCount(0);
-    await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('паралельно грані');
-    await openSection(page, 'Переріз');
-    await sidebar(page)
-      .getByRole('button', { name: /^Грань/ })
-      .click();
+    await expect(await shown(page, parameterSection(page, 'Кріплення'))).toHaveCount(1);
+    await expect(openGroups).toHaveText([/^Основа/, /^Нахил/]);
+    await expect(sectionStatus(page)).toContainText('один переріз');
+    await openSectionScreen(page);
+    await expect(overlay).toHaveCount(0);
+    await sidebar(page).getByRole('button', { name: 'Обирати на моделі', exact: true }).click();
     await expect(overlay).toHaveCount(1);
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
 
@@ -398,18 +403,13 @@ test.describe('desktop workspace at 1366 × 768', () => {
     await expect(openGroups).toHaveCount(0);
     await expect(overlay).toHaveCount(0);
     await shapeSelect(page).selectOption({ label: 'Призма' });
-    await expect(sidebar(page).locator('summary')).toHaveText([
-      /^Основа/,
-      /^Висота/,
-      /^Нахил\s*похила/,
-      /^Переріз/,
-      /^Кріплення/,
-    ]);
+    await expect(sidebar(page).locator('summary')).toHaveText([/^Основа/, /^Висота/, /^Нахил\s*похила/, /^Кріплення/]);
     await expect(openGroups).toHaveCount(0);
     await openSection(page, 'Основа');
-    await expect(entry(page, 'Тип основи')).toHaveValue('trapezoid');
+    await expect(await entry(page, 'Тип основи')).toHaveValue('trapezoid');
+    await expect(sectionStatus(page)).toContainText('один переріз');
     await openSection(page, 'Переріз');
-    await expect(entry(page, 'Тип перерізу')).toHaveValue('face-parallel');
+    await expect(sidebar(page).getByRole('button', { name: 'Обирати на моделі', exact: true })).toBeVisible();
     await expect(overlay).toHaveCount(0);
 
     expect(errors).toEqual([]);
@@ -423,7 +423,7 @@ test.describe('desktop workspace at 1366 × 768', () => {
     await openAllSections(page);
     await expectHeaderCoversFocus(
       page,
-      entry(page, 'Відстань між AB і CD'),
+      await entry(page, 'Відстань між AB і CD'),
       page.getByRole('button', { name: 'Відстань між AB і CD: зменшити', exact: true }),
     );
   });
@@ -449,8 +449,8 @@ for (const [layout, viewport, deviceScaleFactor] of [
       // Opening every group and going to the last control scrolls the page, not a nested panel.
       await openAllSections(page);
       expect(await previewPlace(page)).toEqual(preview);
-      await entry(page, 'Зміщення Y').fill('0,25');
-      await expect(entry(page, 'Зміщення Y')).toBeInViewport();
+      await (await entry(page, 'Зміщення Y')).fill('0,25');
+      await expect(await entry(page, 'Зміщення Y')).toBeInViewport();
       expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
       // Neither the panel nor its inner element scrolls on its own here: a touch that starts on the controls must
       // reach the page.
@@ -480,7 +480,7 @@ for (const [layout, viewport, deviceScaleFactor] of [
       await openAllSections(page);
       await expectHeaderCoversFocus(
         page,
-        entry(page, 'Відстань між AB і CD'),
+        await entry(page, 'Відстань між AB і CD'),
         page.getByRole('button', { name: 'Відстань між AB і CD: зменшити', exact: true }),
       );
     });
@@ -525,7 +525,7 @@ test.describe('touch scrolling on a phone (Chromium mobile emulation)', () => {
     await openSection(page, 'Нахил');
 
     // On a label, far from the page margins.
-    await entry(page, 'Відстань між AB і CD').scrollIntoViewIfNeeded();
+    await (await entry(page, 'Відстань між AB і CD')).scrollIntoViewIfNeeded();
     const label = await windowBox(page.getByText('Відстань між AB і CD', { exact: true }));
     let before = await scrollY(page);
     expect(before).toBeGreaterThan(300);
@@ -533,8 +533,9 @@ test.describe('touch scrolling on a phone (Chromium mobile emulation)', () => {
     expect(await scrollY(page)).toBeLessThan(before - 150);
 
     // In the empty space between two fields.
-    await entry(page, 'Зміщення Y').scrollIntoViewIfNeeded();
-    const fieldOf = (label: string) => entry(page, label).locator('xpath=ancestor::div[contains(@class, "field ")][1]');
+    await (await entry(page, 'Зміщення Y')).scrollIntoViewIfNeeded();
+    const fieldOf = (label: string) =>
+      page.getByLabel(label, { exact: true }).locator('xpath=ancestor::div[contains(@class, "field ")][1]');
     const upper = await windowBox(fieldOf('Зміщення X'));
     const lower = await windowBox(fieldOf('Зміщення Y'));
     const gap: [number, number] = [upper.x + upper.width / 2, (upper.y + upper.height + lower.y) / 2];
@@ -556,7 +557,7 @@ test.describe('touch scrolling on a phone (Chromium mobile emulation)', () => {
     const track = await windowBox(slider);
     before = await scrollY(page);
     await drag(page, cdp, [track.x + track.width * 0.45, track.y + track.height / 2], [track.width * 0.4, 0]);
-    await expect(entry(page, 'Висота AA₁')).not.toHaveValue('2');
+    await expect(await entry(page, 'Висота AA₁')).not.toHaveValue('2');
     expect(await scrollY(page)).toBe(before);
 
     // The shape picker: open it, choose a shape, open it again and dismiss it; the page still scrolls by touch.
@@ -570,7 +571,7 @@ test.describe('touch scrolling on a phone (Chromium mobile emulation)', () => {
     await expect(shapeSelect(page)).toHaveValue('parallelepiped');
     await expectPreviewOf(page, 'Паралелепіпед · 80 × 46,2 × 53,3 мм');
     await openSection(page, 'Висота');
-    await entry(page, 'Висота AA₁').scrollIntoViewIfNeeded();
+    await (await entry(page, 'Висота AA₁')).scrollIntoViewIfNeeded();
     const height = await windowBox(page.getByText('Висота AA₁', { exact: true }));
     before = await scrollY(page);
     expect(before).toBeGreaterThan(150);

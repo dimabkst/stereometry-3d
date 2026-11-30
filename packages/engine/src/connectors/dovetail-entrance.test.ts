@@ -1,4 +1,4 @@
-import type { DovetailConnector, DovetailEntrance, ModelSpecInput, Section } from '@diploma-3d/schema';
+import type { DovetailConnector, DovetailEntrance, ModelSpecInput, Section } from '@stereometry-3d/schema';
 import type { Manifold } from 'manifold-3d';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts } from '../artifacts.ts';

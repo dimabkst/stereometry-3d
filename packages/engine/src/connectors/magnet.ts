@@ -1,4 +1,4 @@
-import { type MagnetConnector, magnetPocketMm, type PhysicalScale } from '@diploma-3d/schema';
+import { type MagnetConnector, magnetPocketMm, type PhysicalScale } from '@stereometry-3d/schema';
 import type { Manifold, Mat4 } from 'manifold-3d';
 import { ConnectorVerificationError } from '../errors.ts';
 import type { GeometryKernel } from '../kernel.ts';
@@ -172,7 +172,7 @@ function pocketSides(shape: SectionedShape, scale: PhysicalScale, cut: SolidCut)
     ];
     return { frame, contour: (section as BallHorizontalSection).contour, gap, sides };
   }
-  if (section.type === 'cone-plate' || section.type === 'cylinder-plate') {
+  if (section.type === 'cone-plate' || section.type === 'cylinder-plate' || section.type === 'box-plate') {
     const gap = section.halfThickness;
     const sides: [PocketSide, PocketSide] = [
       facetedSide('lower', section.interfaces.lower, 'positive', -gap),
@@ -636,7 +636,7 @@ function spreadOver(feasible: readonly Candidate[], count: number): FramePoint[]
   const points = feasible.map(({ along, across }): FramePoint => [along, across]);
   const nearest = (point: FramePoint, chosen: readonly FramePoint[]) =>
     chosen.reduce((least, other) => Math.min(least, pointDistance(point, other)), Number.POSITIVE_INFINITY);
-  const chosen = [points.reduce((best, point) => (Math.hypot(...point) < Math.hypot(...best) ? point : best))];
+  const chosen = [points.reduce((best, point) => (Math.hypot(point[0], point[1]) < Math.hypot(best[0], best[1]) ? point : best))];
   while (chosen.length < count && chosen.length < points.length) {
     chosen.push(points.reduce((far, point) => (nearest(point, chosen) > nearest(far, chosen) ? point : far)));
   }

@@ -11,14 +11,16 @@ import {
   previewPlace,
   previewViewport,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 type RatioField = 'Ширина AD' | 'Висота AA₁';
 
-const entry = (page: Page, field: RatioField) => page.getByLabel(field, { exact: true });
-const widthRatio = (page: Page) => entry(page, 'Ширина AD');
-const heightRatio = (page: Page) => entry(page, 'Висота AA₁');
-const slider = (page: Page, field: RatioField) => page.getByRole('slider', { name: `${field}: повзунок`, exact: true });
+const entry = (page: Page, field: RatioField) => shown(page, page.getByLabel(field, { exact: true }));
+const widthRatio = (page: Page) => page.getByLabel('Ширина AD', { exact: true });
+const heightRatio = (page: Page) => page.getByLabel('Висота AA₁', { exact: true });
+const slider = (page: Page, field: RatioField) =>
+  shown(page, page.getByRole('slider', { name: `${field}: повзунок`, exact: true }));
 const stepButton = (page: Page, field: RatioField, action: 'зменшити' | 'збільшити') =>
   page.getByRole('button', { name: `${field}: ${action}`, exact: true });
 const NAME = 'Прямокутний паралелепіпед';
@@ -38,9 +40,9 @@ const cuboidSummary = (width: number, height: number) =>
 
 /** The entry text, the slider position and its spoken value must all describe the same number. */
 async function expectSynchronized(page: Page, field: RatioField, text: string): Promise<void> {
-  await expect(entry(page, field)).toHaveValue(text);
-  await expect(slider(page, field)).toHaveValue(text.replace(',', '.'));
-  await expect(slider(page, field)).toHaveAttribute('aria-valuetext', text.replace('.', ','));
+  await expect(await entry(page, field)).toHaveValue(text);
+  await expect(await slider(page, field)).toHaveValue(text.replace(',', '.'));
+  await expect(await slider(page, field)).toHaveAttribute('aria-valuetext', text.replace('.', ','));
 }
 
 test('cuboid: ratios drive the preview and the downloaded 3MF', async ({ page }) => {
@@ -99,7 +101,7 @@ test('cuboid: rapid edits never offer outdated geometry for download', async ({ 
   await expectSynchronized(page, 'Ширина AD', '2,75');
   await expectPreviewOf(page, cuboidSummary(2.75, 2));
 
-  const disabledRightAfterDrag = await slider(page, 'Ширина AD').evaluate(async (input: HTMLInputElement) => {
+  const disabledRightAfterDrag = await (await slider(page, 'Ширина AD')).evaluate(async (input: HTMLInputElement) => {
     input.value = '1.3';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -160,13 +162,13 @@ test('cuboid: typed values are kept exactly until the user steps or drags', asyn
   await page.keyboard.press('Space');
   await expectSynchronized(page, 'Висота AA₁', '1,25');
   await page.keyboard.press('Shift+Tab');
-  await expect(slider(page, 'Висота AA₁')).toBeFocused();
+  await expect(await slider(page, 'Висота AA₁')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Space');
   await expectSynchronized(page, 'Висота AA₁', '1');
 
   // Slider keys: arrows move by one quarter per press, Home and End jump to the limits.
-  await slider(page, 'Висота AA₁').focus();
+  await (await slider(page, 'Висота AA₁')).focus();
   await page.keyboard.press('ArrowRight');
   await expectSynchronized(page, 'Висота AA₁', '1,25');
   await page.keyboard.press('ArrowUp');
@@ -190,7 +192,7 @@ test('cuboid: typed values are kept exactly until the user steps or drags', asyn
   // An off-grid value stays until a slider key changes it explicitly.
   await heightRatio(page).fill('1.1');
   await expectSynchronized(page, 'Висота AA₁', '1.1');
-  await slider(page, 'Висота AA₁').press('ArrowLeft');
+  await (await slider(page, 'Висота AA₁')).press('ArrowLeft');
   await expectSynchronized(page, 'Висота AA₁', '1');
 
   // The geometry and the download follow the last selected values: b = 2,25 × a and c = 1 × a.
@@ -215,7 +217,7 @@ test('cuboid: dragging the slider selects the nearest quarter and updates the mo
   await widthRatio(page).fill('2,05');
   await expectSynchronized(page, 'Ширина AD', '2,05');
 
-  const track = await slider(page, 'Ширина AD').boundingBox();
+  const track = await (await slider(page, 'Ширина AD')).boundingBox();
   if (track === null) throw new Error('The width slider is not visible.');
   const y = track.y + track.height / 2;
   const readWidth = async () => Number((await widthRatio(page).inputValue()).replace(',', '.'));
@@ -253,14 +255,14 @@ test('cuboid: dragging the slider selects the nearest quarter and updates the mo
     ['3.88', '4'],
     ['0.3', '0,25'],
   ] as const) {
-    await slider(page, 'Ширина AD').evaluate((input: HTMLInputElement, value) => {
+    await (await slider(page, 'Ширина AD')).evaluate((input: HTMLInputElement, value) => {
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));
     }, position);
     await expectSynchronized(page, 'Ширина AD', text);
   }
 
-  await slider(page, 'Ширина AD').evaluate((input: HTMLInputElement) => {
+  await (await slider(page, 'Ширина AD')).evaluate((input: HTMLInputElement) => {
     input.value = '2.6';
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
@@ -289,16 +291,16 @@ test('cuboid: invalid ratios are explained and block stepping and the download u
     await widthRatio(page).fill(text);
     await expect(widthRatio(page)).toHaveAttribute('aria-invalid', 'true');
     // The error stays visible next to the field and is its accessible description.
-    await expect(page.getByText(message)).toBeVisible();
+    await expect(page.getByText(message).first()).toBeVisible();
     await expect(widthRatio(page)).toHaveAccessibleDescription(message);
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
-    await expect(page.getByRole('alert')).toContainText('Модель не оновлено');
+    await expect(page.getByRole('status', { name: 'Проблеми моделі' })).toContainText('Перегляд не оновлено');
     await expect(downloadButton(page)).toBeDisabled();
     // Nothing invents a value: stepping waits until the text is valid, and the slider stays at the last valid value.
     await expect(stepButton(page, 'Ширина AD', 'зменшити')).toBeDisabled();
     await expect(stepButton(page, 'Ширина AD', 'збільшити')).toBeDisabled();
-    await expect(slider(page, 'Ширина AD')).toBeDisabled();
-    await expect(slider(page, 'Ширина AD')).toHaveValue('1.5');
+    await expect(await slider(page, 'Ширина AD')).toBeDisabled();
+    await expect(await slider(page, 'Ширина AD')).toHaveValue('1.5');
     await widthRatio(page).press('ArrowUp');
     await expect(widthRatio(page)).toHaveValue(text);
   }
@@ -307,7 +309,7 @@ test('cuboid: invalid ratios are explained and block stepping and the download u
   await widthRatio(page).fill('0,25');
   await heightRatio(page).fill('4');
   await expect(widthRatio(page)).not.toHaveAttribute('aria-invalid');
-  await expect(slider(page, 'Ширина AD')).toBeEnabled();
+  await expect(await slider(page, 'Ширина AD')).toBeEnabled();
   // L / 4 = 20 mm: a × b × c = 20 × 5 × 80 mm.
   await expectPreviewOf(page, `${NAME} · 20 × 5 × 80 мм`);
 

@@ -1,4 +1,4 @@
-import type { PhysicalScale, RoundConnector } from '@diploma-3d/schema';
+import type { PhysicalScale, RoundConnector } from '@stereometry-3d/schema';
 import { bisect, type Interval } from './bounds.ts';
 import { type SectionedShape, type SolidCut, type SolidSection, satisfies, solidCut } from './frame.ts';
 import {

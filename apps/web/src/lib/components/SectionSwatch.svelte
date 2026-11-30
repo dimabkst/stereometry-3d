@@ -1,5 +1,5 @@
 <script lang="ts">
-import { SECTION_COLORS } from '@diploma-3d/engine';
+import { SECTION_COLORS } from '@stereometry-3d/engine';
 
 let {
   tone,

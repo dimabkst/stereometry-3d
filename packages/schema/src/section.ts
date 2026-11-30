@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { planeConstructionSchema } from './construction.ts';
 
 export const SECTION_TYPES = [
   'parallel-to-bases',
@@ -8,11 +9,8 @@ export const SECTION_TYPES = [
   'horizontal',
   'axis-parallel',
   'shared-generatrix',
-  'face-parallel',
-  'longitudinal',
-  'through-apex',
-  'through-line',
   'inclined',
+  'construction',
 ] as const;
 
 export type SectionType = (typeof SECTION_TYPES)[number];
@@ -316,12 +314,11 @@ export type VerticalSection = z.infer<typeof verticalSectionSchema>;
 export const obliqueSectionSchema = z
   .strictObject({
     type: z.literal('oblique'),
-    positionPercent: sectionPositionSchema.default(DEFAULT_OBLIQUE_SECTION.positionPercent),
-    inclinationDeg: z
-      .number()
-      .min(OBLIQUE_INCLINATION_LIMITS.min)
-      .max(OBLIQUE_INCLINATION_LIMITS.max)
-      .default(DEFAULT_OBLIQUE_SECTION.inclinationDeg),
+    // Any point of the axis's line and any angle short of the bases' own: a cylinder's section builder makes every plane not
+    // parallel to its bases or its axis this way, also one through a base. The fields of a cone's plane keep their own limits,
+    // and every plane's parts are checked by their geometry.
+    positionPercent: z.number().finite().default(DEFAULT_OBLIQUE_SECTION.positionPercent),
+    inclinationDeg: z.number().gt(0).max(90).default(DEFAULT_OBLIQUE_SECTION.inclinationDeg),
     directionDeg: z
       .number()
       .min(OBLIQUE_DIRECTION_LIMITS.min)
@@ -363,7 +360,7 @@ export const apexSectionSchema = z
 export type ApexSection = z.infer<typeof apexSectionSchema>;
 
 /**
- * A cylinder's plane parallel to its axis a = C1 − C0, oblique or not: the line of the base plane through the point at
+ * A cylinder's plane parallel to its axis a = C1 − C0, or a cone's to its axis SO, oblique or not: the line of the base plane through the point at
  * offsetPercent of the radius from the base's centre along the horizontal direction directionDeg, measured from +X towards +Y,
  * perpendicular to it, swept along a. Its normal is u × a for the line's direction u, so n·a = 0 whatever the lean, and at
  * offset zero it holds the whole axis, an axial section. For a right cylinder it is a vertical plane.
@@ -383,7 +380,6 @@ export const axisParallelSectionSchema = z
 
 export type AxisParallelSection = z.infer<typeof axisParallelSectionSchema>;
 
-/** A horizontal plane through a ball, at a signed distance from its centre in percent of the radius, positive upwards. */
 /**
  * A ball's horizontal cut, and optionally a second plane parallel to it: each at its own signed distance from the centre in
  * percent of the radius, both of the original ball, so that the two planes make three parts. A missing second plane is the
@@ -574,9 +570,6 @@ export function boxFaceSegmentKind(
   return apart === 1 || apart === corners.length - 1 ? 'edge' : 'diagonal';
 }
 
-const isEdgeOf = (topology: PrismTopology, [first, second]: readonly [BoxVertex, BoxVertex]) =>
-  topology.edges.some(([a, b]) => (a === first && b === second) || (a === second && b === first));
-
 /** The faces that hold both vertices: those of an edge or a face diagonal; none for a body diagonal. */
 export const boxFacesHolding = (topology: PrismTopology, [first, second]: readonly [BoxVertex, BoxVertex]): BoxFace[] =>
   topology.faceNames.filter((face) => {
@@ -592,207 +585,42 @@ export const boxFacesHolding = (topology: PrismTopology, [first, second]: readon
 const secondBoxPlane = { secondPositionPercent: sectionPositionSchema.optional() };
 
 /**
- * A plane of a cube or parallelepiped parallel to one of its faces, at positionPercent of the way from that face to the
- * opposite one, whose distance is the solid's extent along the face's normal.
- */
-export const faceParallelSectionSchema = z.strictObject({
-  type: z.literal('face-parallel'),
-  /** The lower base when absent; see `boxSectionIssues` for the faces a solid has. */
-  face: z.string().optional(),
-  positionPercent: sectionPositionSchema.default(DEFAULT_SECTION_POSITION_PERCENT),
-  ...secondBoxPlane,
-  connector: connectorSchema.optional(),
-});
-
-/**
- * The lines of the base plane that a longitudinal plane's trace may run along, besides an angle to AB: a diagonal of the base,
- * and for a triangular base the median, the altitude and the bisector from a vertex and the midline parallel to a side. AC and
- * BD are a cube's or parallelepiped's diagonals by their earlier names.
- */
-export const LONGITUDINAL_TRACES = ['angle', 'AC', 'BD', 'diagonal', 'median', 'height', 'bisector', 'midline'] as const;
-
-/**
- * The lines of a pyramid's base plane that a plane through its apex may pass through, besides a trace at an angle to AB: those of
- * a longitudinal plane, and two of the pyramid's own: from the base vertex V of the lateral edge SV through the point of a base
- * edge, so that the plane holds SV and that point; from V through H, the foot of the pyramid's height, so that the plane holds
- * SV and the height SH.
- */
-export const APEX_TRACES = ['angle', 'diagonal', 'median', 'height', 'bisector', 'midline', 'edge-point', 'height-edge'] as const;
-
-export type ApexTrace = (typeof APEX_TRACES)[number];
-
-export type LongitudinalTrace = (typeof LONGITUDINAL_TRACES)[number];
-
-/**
- * A plane of a pyramid through its apex S and a line of the base plane, whatever the pyramid becomes: a trace at traceAngleDeg
- * to AB, counter-clockwise seen from above, at positionPercent of the base's extent across it; a diagonal traceSegment; the
- * median, altitude or bisector of a triangular base from traceVertex, or its midline parallel to the side traceSegment; from
- * traceVertex V through the point at tracePointPercent of the base edge traceSegment, from its first vertex; or from V through
- * the foot of the pyramid's height.
- */
-export const throughApexSectionSchema = z.strictObject({
-  type: z.literal('through-apex'),
-  trace: z.enum(APEX_TRACES).default('angle'),
-  traceAngleDeg: z.number().min(0).max(180).default(0),
-  traceVertex: z.enum(BOX_VERTEX_NAMES as [BoxVertex, ...BoxVertex[]]).optional(),
-  traceSegment: boxSegmentSchema.optional(),
-  tracePointPercent: z.number().min(0).max(100).optional(),
-  positionPercent: sectionPositionSchema.default(DEFAULT_SECTION_POSITION_PERCENT),
-  ...secondBoxPlane,
-  connector: connectorSchema.optional(),
-});
-
-/**
- * A plane parallel to the lateral edges, whose direction a = A1 − A is the solid's own: its trace on the base plane runs at
- * traceAngleDeg to the edge AB, counter-clockwise seen from above, or along a line of the base, whatever the base becomes: a
- * diagonal traceSegment; the median, altitude or bisector from traceVertex; the midline parallel to the side traceSegment.
- * positionPercent places it across the solid's extent along its normal; with `through`, the plane passes through the line
- * itself, wherever that lies.
- */
-export const longitudinalSectionSchema = z
-  .strictObject({
-    type: z.literal('longitudinal'),
-    trace: z.enum(LONGITUDINAL_TRACES).default('angle'),
-    traceAngleDeg: z.number().min(0).max(180).default(0),
-    traceVertex: z.enum(BOX_VERTEX_NAMES as [BoxVertex, ...BoxVertex[]]).optional(),
-    traceSegment: boxSegmentSchema.optional(),
-    through: z.boolean().optional(),
-    positionPercent: sectionPositionSchema.default(DEFAULT_SECTION_POSITION_PERCENT),
-    ...secondBoxPlane,
-    connector: connectorSchema.optional(),
-  })
-  .refine((section) => section.through !== true || section.trace !== 'angle', {
-    message: 'A trace at an angle passes through no line of the base.',
-    path: ['through'],
-  });
-
-export const throughLineSectionSchema = z
-  .strictObject({
-    type: z.literal('through-line'),
-    face: z.string(),
-    line: boxSegmentSchema,
-    method: z.enum(['angle', 'point']),
-    angleDeg: z.number().gt(0).lt(180).optional(),
-    pointEdge: boxSegmentSchema.optional(),
-    pointPercent: z.number().min(0).max(100).optional(),
-    ...secondBoxPlane,
-    connector: connectorSchema.optional(),
-  })
-  .refine(
-    (section) =>
-      section.method === 'angle'
-        ? section.angleDeg !== undefined
-        : section.pointEdge !== undefined && section.pointPercent !== undefined,
-    { message: 'An angle, or an edge and the point on it.', path: ['method'] },
-  );
-
-/**
- * Any plane of a cube or parallelepiped: at inclinationDeg to the base plane, rising along the horizontal direction
- * directionDeg, from +X towards +Y, or perpendicular to a segment between two vertices, an edge or a diagonal, whatever the
- * solid becomes; positionPercent places it across the solid's extent along its normal.
+ * Any plane of a solid with named vertices, as a construction resolves it: at inclinationDeg to the base plane, rising along the
+ * horizontal direction directionDeg, from +X towards +Y; positionPercent places it across the solid's extent along its normal.
  */
 export const inclinedSectionSchema = z.strictObject({
   type: z.literal('inclined'),
   inclinationDeg: z.number().min(0).max(90).default(45),
   directionDeg: z.number().min(OBLIQUE_DIRECTION_LIMITS.min).max(OBLIQUE_DIRECTION_LIMITS.max).default(0),
-  normalAlong: boxSegmentSchema.optional(),
-  /** Two skew edges whose directions the plane is parallel to, n ∝ u × v, as a pair of a tetrahedron's opposite edges is. */
-  parallelTo: z.tuple([boxSegmentSchema, boxSegmentSchema]).optional(),
   positionPercent: sectionPositionSchema.default(DEFAULT_SECTION_POSITION_PERCENT),
   ...secondBoxPlane,
   connector: connectorSchema.optional(),
+  /**
+   * A section plate on each plane, centred on it, its outline the section polygon's; with two planes, one plate on each, of the
+   * same thickness and margin.
+   */
+  plate: sectionPlateSchema.optional(),
 });
 
-export type FaceParallelSection = z.infer<typeof faceParallelSectionSchema>;
-export type LongitudinalSection = z.infer<typeof longitudinalSectionSchema>;
-export type ThroughLineSection = z.infer<typeof throughLineSectionSchema>;
 export type InclinedSection = z.infer<typeof inclinedSectionSchema>;
-export type ThroughApexSection = z.infer<typeof throughApexSectionSchema>;
-export type BoxSectionSpec =
-  | FaceParallelSection
-  | LongitudinalSection
-  | ThroughApexSection
-  | ThroughLineSection
-  | InclinedSection;
+
+/** The section of a solid with named vertices. */
+export type BoxSectionSpec = InclinedSection;
 
 /**
- * What a box section names that the solid does not have, by the solid's topology: a face, a line that is no edge or diagonal of
- * its face, a point's edge that is no edge, a segment between vertices it lacks, a trace that its base does not offer.
+ * A section built from conditions: the planes are the engine's to find from the construction, the connector and the plate are
+ * the same as every other section's. Its planes are cut as the solid's own sections of the planes they turn out to be.
  */
-export function boxSectionIssues(topology: PrismTopology, section: BoxSectionSpec): { path: string; message: string }[] {
-  const issues: { path: string; message: string }[] = [];
-  const has = (vertex: BoxVertex) => topology.vertices.includes(vertex);
-  const lowerCorners = topology.faces[topology.lowerBase] ?? [];
-  const triangle = topology.sides === 3;
-  const inBase = (segment: readonly [BoxVertex, BoxVertex] | undefined) =>
-    segment === undefined ? undefined : boxFaceSegmentKind(topology, topology.lowerBase, segment);
-  const baseVertex = (vertex: BoxVertex | undefined) => vertex !== undefined && lowerCorners.includes(vertex);
-  const lineTrace = (
-    trace: string,
-    section: { traceSegment?: readonly [BoxVertex, BoxVertex] | undefined; traceVertex?: BoxVertex | undefined },
-  ) =>
-    trace === 'diagonal'
-      ? inBase(section.traceSegment) === 'diagonal'
-      : trace === 'midline'
-        ? triangle && inBase(section.traceSegment) === 'edge'
-        : trace === 'median' || trace === 'height' || trace === 'bisector'
-          ? triangle && baseVertex(section.traceVertex)
-          : undefined;
-  switch (section.type) {
-    case 'face-parallel':
-      if (section.face !== undefined && topology.faces[section.face] === undefined) {
-        issues.push({ path: 'face', message: `The solid has no face ${section.face}.` });
-      }
-      break;
-    case 'longitudinal': {
-      const valid =
-        topology.kind === 'prism' &&
-        (section.trace === 'angle' ||
-          (section.trace === 'AC' || section.trace === 'BD' ? topology.sides >= 4 : lineTrace(section.trace, section) === true));
-      if (!valid) issues.push({ path: 'trace', message: `The solid offers no such longitudinal trace: ${section.trace}.` });
-      break;
-    }
-    case 'through-apex': {
-      const valid =
-        topology.kind === 'pyramid' &&
-        (section.trace === 'angle' ||
-          (section.trace === 'edge-point'
-            ? baseVertex(section.traceVertex) &&
-              inBase(section.traceSegment) === 'edge' &&
-              section.tracePointPercent !== undefined
-            : section.trace === 'height-edge'
-              ? baseVertex(section.traceVertex)
-              : lineTrace(section.trace, section) === true));
-      if (!valid) issues.push({ path: 'trace', message: `The pyramid offers no such trace through its apex: ${section.trace}.` });
-      break;
-    }
-    case 'through-line':
-      if (topology.faces[section.face] === undefined)
-        issues.push({ path: 'face', message: `The solid has no face ${section.face}.` });
-      else if (boxFaceSegmentKind(topology, section.face, section.line) === undefined) {
-        issues.push({ path: 'line', message: 'The line is no edge or diagonal of the face.' });
-      }
-      if (section.method === 'point' && section.pointEdge !== undefined && !isEdgeOf(topology, section.pointEdge)) {
-        issues.push({ path: 'pointEdge', message: 'The point lies on no edge of the solid.' });
-      }
-      break;
-    case 'inclined':
-      if (section.normalAlong !== undefined && !section.normalAlong.every(has)) {
-        issues.push({ path: 'normalAlong', message: 'The segment joins vertices the solid does not have.' });
-      }
-      if (section.parallelTo !== undefined) {
-        const [first, second] = section.parallelTo;
-        const skew = first.every((vertex) => !second.includes(vertex));
-        if (!isEdgeOf(topology, first) || !isEdgeOf(topology, second) || !skew) {
-          issues.push({ path: 'parallelTo', message: 'The plane is parallel to two edges that do not share a vertex.' });
-        }
-      }
-      break;
-  }
-  return issues;
-}
+export const constructedSectionSchema = z.strictObject({
+  type: z.literal('construction'),
+  construction: planeConstructionSchema,
+  plate: sectionPlateSchema.optional(),
+  connector: connectorSchema.optional(),
+});
 
-export const BOX_SECTION_TYPES = ['face-parallel', 'longitudinal', 'through-apex', 'through-line', 'inclined'] as const;
+export type ConstructedSection = z.infer<typeof constructedSectionSchema>;
+
+export const BOX_SECTION_TYPES = ['inclined'] as const;
 
 export const sectionSchema = z.discriminatedUnion('type', [
   parallelSectionSchema,
@@ -802,11 +630,8 @@ export const sectionSchema = z.discriminatedUnion('type', [
   horizontalSectionSchema,
   axisParallelSectionSchema,
   sharedGeneratrixSectionSchema,
-  faceParallelSectionSchema,
-  longitudinalSectionSchema,
-  throughApexSectionSchema,
-  throughLineSectionSchema,
   inclinedSectionSchema,
+  constructedSectionSchema,
 ]);
 
 export type Section = z.infer<typeof sectionSchema>;

@@ -55,7 +55,7 @@ test('cylinder: h/r drives the preview and the downloaded 3MF', async ({ page })
   // The height is given in multiples of r, which the help explains.
   await expect(page.getByText('× r', { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Що означає × r?' }).click();
-  await expect(page.getByText('r — радіус основи.')).toBeVisible();
+  await expect(page.getByText('r — радіус основи.').first()).toBeVisible();
   await expectPreviewOf(page, summary('cylinder', 2));
   await expectDownloaded(page, 'cylinder', 2);
 
@@ -132,7 +132,7 @@ test('cylinder and cone: rapid changes never offer outdated geometry, and invali
   ] as const) {
     await heightRatio(page).fill(text);
     await expect(heightRatio(page)).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.getByText(message)).toBeVisible();
+    await expect(page.getByText(message).first()).toBeVisible();
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
     await expect(downloadButton(page)).toBeDisabled();
     await expect(heightSlider(page)).toBeDisabled();

@@ -1,5 +1,5 @@
-import { defaultModelSpecs, type ModelSpecInput } from '@diploma-3d/schema';
 import { type Accessor, WebIO } from '@gltf-transform/core';
+import { defaultModelSpecs, type ModelSpecInput } from '@stereometry-3d/schema';
 import { unzipSync } from 'fflate';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {

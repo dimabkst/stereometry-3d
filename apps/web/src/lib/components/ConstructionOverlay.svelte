@@ -1,7 +1,7 @@
 
 <script lang="ts">
-import { LINKED_PREVIEW_COLORS } from '@diploma-3d/engine';
-import type { BoxVertex } from '@diploma-3d/schema';
+import { LINKED_PREVIEW_COLORS } from '@stereometry-3d/engine';
+import type { BoxVertex } from '@stereometry-3d/schema';
 import { onMount } from 'svelte';
 import { vertexName } from '../model/box.ts';
 import {
@@ -9,15 +9,9 @@ import {
   type ConstructionPick,
   type ConstructionView,
   CONSTRUCTION_HOVER_ATTRIBUTE as HOVER_ATTRIBUTE,
-} from '../model/throughPoint.ts';
+} from '../model/constructionView.ts';
+import { type Camera, projectPoint, readCamera, type Vec, type ViewerElement } from '../viewerCamera.ts';
 import PointLabel from './PointLabel.svelte';
-
-/** The parts of model-viewer's camera API the overlay reads. */
-type ViewerElement = HTMLElement & {
-  getCameraOrbit(): { theta: number; phi: number; radius: number };
-  getCameraTarget(): { x: number; y: number; z: number };
-  getFieldOfView(): number;
-};
 
 let {
   viewer,
@@ -29,54 +23,8 @@ let {
   onpick: (pick: ConstructionPick) => void;
 } = $props();
 
-type Vec = readonly [number, number, number];
-/** The camera as model-viewer renders with it: its position, its axes, the canvas's size and the projection's scale. */
-type Camera = {
-  readonly position: Vec;
-  readonly right: Vec;
-  readonly up: Vec;
-  readonly forward: Vec;
-  readonly width: number;
-  readonly height: number;
-  readonly scale: number;
-};
-
 const minus = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const unit = (a: Vec): Vec => {
-  const length = Math.hypot(...a);
-  return [a[0] / length, a[1] / length, a[2] / length];
-};
-
-/**
- * model-viewer's camera, from its public state: it orbits its target at the orbit's distance, θ about the vertical axis from +Z
- * towards +X and φ from straight above, looks at the target with +Y up, and projects with the vertical field of view. The overlay
- * projects every point of the construction itself rather than through hotspots, which model-viewer moves only when it next
- * renders: a new M, segment and section are then placed in the same update as each other.
- */
-function readCamera(element: ViewerElement): Camera {
-  const { theta, phi, radius } = element.getCameraOrbit();
-  const target = element.getCameraTarget();
-  const centre: Vec = [target.x, target.y, target.z];
-  const position: Vec = [
-    target.x + radius * Math.sin(phi) * Math.sin(theta),
-    target.y + radius * Math.cos(phi),
-    target.z + radius * Math.sin(phi) * Math.cos(theta),
-  ];
-  const forward = unit(minus(centre, position));
-  const right = unit(cross(forward, [0, 1, 0]));
-  const height = element.clientHeight;
-  return {
-    position,
-    right,
-    up: cross(right, forward),
-    forward,
-    width: element.clientWidth,
-    height,
-    scale: height / 2 / Math.tan((element.getFieldOfView() * Math.PI) / 360),
-  };
-}
 
 const sameCamera = (a: Camera, b: Camera) =>
   a.width === b.width &&
@@ -111,13 +59,8 @@ type Projected = {
 function project(geometry: ConstructionGeometry, at: Camera): Projected {
   const points: Record<string, { x: number; y: number }> = {};
   for (const [id, point] of Object.entries(geometry.points)) {
-    const offset = minus(point, at.position);
-    const depth = dot(offset, at.forward);
-    if (!(depth > 0)) continue;
-    points[id] = {
-      x: at.width / 2 + (dot(offset, at.right) / depth) * at.scale,
-      y: at.height / 2 - (dot(offset, at.up) / depth) * at.scale,
-    };
+    const placed = projectPoint(point, at);
+    if (placed !== undefined) points[id] = placed;
   }
   const facing = geometry.faces.map(({ normal, point }) => dot(normal, minus(at.position, point)) > 0);
   return { points, facing };
@@ -143,19 +86,25 @@ const distanceToSegment = (p: { x: number; y: number }, a: { x: number; y: numbe
  * The element a tap at this point of the canvas chooses: the nearest vertex within reach, else the nearest edge; or none. Only
  * the targets count, except that a tap for the segment reaches every vertex, so that the page can say why one makes no segment.
  */
-function pickAt(point: { x: number; y: number }, touch: boolean, anyVertex: boolean): ConstructionPick | undefined {
+function pickAt(point: { x: number; y: number }, touch: boolean): ConstructionPick | undefined {
   if (view.field === undefined) return undefined;
-  if (view.faceTargets.length > 0) return faceAt(point);
+  // The builder offers every kind of element at once: a vertex, else a point of an edge, else an edge or a diagonal, else a face.
   const kind = touch ? 'touch' : 'mouse';
-  const candidates =
-    anyVertex && (view.field === 'segment' || view.field === 'diagonal') ? view.geometry.vertices : view.vertexTargets;
-  const vertices = candidates
+  const vertices = view.vertexTargets
     .map((vertex) => ({ vertex, at: projected.points[vertex] }))
     .filter((candidate): candidate is { vertex: BoxVertex; at: { x: number; y: number } } => candidate.at !== undefined)
     .map(({ vertex, at }) => ({ vertex, distance: Math.hypot(point.x - at.x, point.y - at.y) }))
     .filter(({ distance }) => distance <= VERTEX_REACH_PX[kind])
     .sort((a, b) => a.distance - b.distance || a.vertex.localeCompare(b.vertex));
   if (vertices[0] !== undefined) return { kind: 'vertex', vertex: vertices[0].vertex };
+  const points = (view.pointTargets ?? [])
+    .flatMap((id) => {
+      const at = projected.points[id];
+      return at === undefined ? [] : [{ id, distance: Math.hypot(point.x - at.x, point.y - at.y) }];
+    })
+    .filter(({ distance }) => distance <= VERTEX_REACH_PX[kind])
+    .sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
+  if (points[0] !== undefined) return { kind: 'point', id: points[0].id };
   const edges = [...view.geometry.edges, ...(view.lines ?? [])]
     .filter(({ key }) => view.edgeTargets.includes(key))
     .flatMap(({ key, ends }) => {
@@ -164,7 +113,28 @@ function pickAt(point: { x: number; y: number }, touch: boolean, anyVertex: bool
     })
     .filter(({ distance }) => distance <= EDGE_REACH_PX[kind])
     .sort((a, b) => a.distance - b.distance || a.key.localeCompare(b.key));
-  return edges[0] === undefined ? undefined : { kind: 'edge', edge: edges[0].key };
+  if (edges[0] !== undefined) return lineOf(edges[0].key);
+  if (view.rimTarget === true) return rimAt(point, kind);
+  return view.faceTargets.length > 0 ? faceAt(point) : undefined;
+}
+
+/**
+ * A cylinder's base circle near the pointer: the nearest of its points, one per degree of φ, within an edge's reach on screen,
+ * either base; nothing of its polygon.
+ */
+function rimAt(point: { x: number; y: number }, kind: 'mouse' | 'touch'): ConstructionPick | undefined {
+  const rim = view.geometry.cylinder?.rim;
+  if (rim === undefined) return undefined;
+  let best: { base: 'lower' | 'upper'; azimuth: number; distance: number } | undefined;
+  for (const base of ['lower', 'upper'] as const) {
+    for (const [azimuth, id] of rim[base].entries()) {
+      const at = projected.points[id];
+      if (at === undefined) continue;
+      const distance = Math.hypot(point.x - at.x, point.y - at.y);
+      if (distance <= EDGE_REACH_PX[kind] && (best === undefined || distance < best.distance)) best = { base, azimuth, distance };
+    }
+  }
+  return best === undefined ? undefined : { kind: 'rim', base: best.base, azimuth: best.azimuth };
 }
 
 onMount(() => {
@@ -186,7 +156,7 @@ onMount(() => {
     const moved = Math.hypot(event.clientX - started.x, event.clientY - started.y);
     if (moved > TAP_SLOP_PX[started.touch ? 'touch' : 'mouse'] || event.timeStamp - started.time > TAP_MS) return;
     const box = viewer.getBoundingClientRect();
-    const pick = pickAt({ x: event.clientX - box.left, y: event.clientY - box.top }, started.touch, true);
+    const pick = pickAt({ x: event.clientX - box.left, y: event.clientY - box.top }, started.touch);
     if (pick !== undefined) onpick(pick);
   };
   const cancel = () => {
@@ -199,7 +169,7 @@ onMount(() => {
       return;
     }
     const box = viewer.getBoundingClientRect();
-    hovered = pickAt({ x: event.clientX - box.left, y: event.clientY - box.top }, false, false);
+    hovered = pickAt({ x: event.clientX - box.left, y: event.clientY - box.top }, false);
   };
   const leave = () => {
     hovered = undefined;
@@ -223,8 +193,24 @@ $effect(() => {
   return () => viewer.removeAttribute(HOVER_ATTRIBUTE);
 });
 const pickKey = (pick: ConstructionPick) =>
-  pick.kind === 'vertex' ? `vertex:${pick.vertex}` : pick.kind === 'edge' ? `edge:${pick.edge}` : `face:${pick.face}`;
+  pick.kind === 'rim'
+    ? `rim:${pick.base}:${pick.azimuth}`
+    : pick.kind === 'vertex'
+      ? `vertex:${pick.vertex}`
+      : pick.kind === 'point'
+        ? `point:${pick.id}`
+        : pick.kind === 'edge'
+          ? `edge:${pick.edge}`
+          : pick.kind === 'helper'
+            ? `helper:${pick.id}`
+            : `face:${pick.face}`;
 const isHovered = (pick: ConstructionPick) => hovered !== undefined && pickKey(hovered) === pickKey(pick);
+// A section builder's auxiliary segment is a line keyed `helper:<id>`; any other line is an edge or a diagonal by its ends.
+const HELPER_LINE = 'helper:';
+const lineOf = (key: string): ConstructionPick =>
+  key.startsWith(HELPER_LINE)
+    ? { kind: 'helper', id: key.slice(HELPER_LINE.length) }
+    : { kind: 'edge', edge: key as Extract<ConstructionPick, { kind: 'edge' }>['edge'] };
 
 /** Whether a point lies within a convex polygon on screen, its border included, whichever way round its corners run. */
 function within(point: { x: number; y: number }, corners: readonly { x: number; y: number }[]): boolean {
@@ -261,9 +247,8 @@ const facePoints = (corners: readonly string[]) =>
     .join(' ');
 
 const at = (id: string) => projected.points[id];
-const segmentKeyOf = (ends: readonly [BoxVertex, BoxVertex]) => `${ends[0]}-${ends[1]}`;
 // The sections in their planes' colours, as their cut faces have in the preview.
-const [firstColor, secondColor] = LINKED_PREVIEW_COLORS.planes;
+const [firstColor, secondColor, thirdColor] = LINKED_PREVIEW_COLORS.planes;
 const sectionOutlines = $derived(
   view.geometry.sections.map((corners) =>
     corners
@@ -273,10 +258,7 @@ const sectionOutlines = $derived(
       .join(' '),
   ),
 );
-const segmentEnds = $derived(view.geometry.segment === undefined ? undefined : view.geometry.segment.ends.map(at));
 const pointEdgeEnds = $derived(view.geometry.pointEdge === undefined ? undefined : view.geometry.pointEdge.ends.map(at));
-const m = $derived(view.geometry.m === undefined ? undefined : at(view.geometry.m));
-const foot = $derived(view.geometry.height === undefined ? undefined : at(view.geometry.height[1]));
 const pendingAt = $derived(view.pending === undefined ? undefined : at(view.pending));
 
 // The labels stand a little outside each vertex, away from the solid's middle on screen, so that neither the vertex, nor its
@@ -309,10 +291,196 @@ const labels = $derived.by(() => {
     };
   });
 });
+
+const builder = $derived(view.geometry.builder);
+// A cylinder's base circles, each closed, the circle of a base plane chosen marked; and the arrow φ is taken from.
+const cylinderGuides = $derived.by(() => {
+  const cylinder = view.geometry.cylinder;
+  if (cylinder === undefined || camera === undefined) return [];
+  return cylinder.guides.flatMap(({ plane, ids }) =>
+    ids.flatMap((id, index) => {
+      const [a, b] = [at(id), at(ids[(index + 1) % ids.length] as string)];
+      return a === undefined || b === undefined
+        ? []
+        : [{ key: `${plane}-${index}`, plane, a, b, marked: cylinder.reference === plane }];
+    }),
+  );
+});
+const arrow = $derived.by(() => {
+  const ends = view.geometry.cylinder?.arrow;
+  if (ends === undefined) return undefined;
+  const [a, b] = [at(ends[0]), at(ends[1])];
+  return a === undefined || b === undefined ? undefined : { a, b };
+});
+const polygonOf = (ids: readonly string[]) =>
+  ids
+    .map(at)
+    .filter((corner) => corner !== undefined)
+    .map(({ x, y }) => `${x},${y}`)
+    .join(' ');
+const builderPoints = $derived(
+  (builder?.points ?? []).flatMap(({ id, name }) => {
+    const point = at(id);
+    return point === undefined ? [] : [{ id, name, point }];
+  }),
+);
+const selectedAt = $derived(view.selectedPoint === undefined ? undefined : at(view.selectedPoint));
+const handles = $derived(
+  (builder?.handles ?? []).flatMap((handle) => {
+    const [point, from, step] = [at(handle.at), at(handle.from), at(handle.step)];
+    return point === undefined || from === undefined || step === undefined ? [] : [{ ...handle, point, from, step }];
+  }),
+);
+
+const length = (a: Vec) => Math.hypot(...a);
+
+/**
+ * How many of a knob's steps a move of the pointer by (dx, dy) on the canvas makes, measured along the way the knob's step moves
+ * it on screen where the knob stands now: the pointer's motion along the knob's path, as the plane allows it, never across it. A
+ * path seen end on, whose step shrinks on screen, takes at least `LEAST_SHARE` of the step's length across the view as its
+ * measure, so that a small motion of the pointer never makes a large turn of the plane.
+ */
+function stepsAlong(id: string, at: Camera, dx: number, dy: number): number {
+  const current = handles.find((entry) => entry.id === id);
+  const [knob, step] = [`H-${id}`, `H-${id}-step`].map((key) => view.geometry.points[key]);
+  if (current === undefined || knob === undefined || step === undefined) return 0;
+  const [sx, sy] = [current.step.x - current.point.x, current.step.y - current.point.y];
+  const depth = dot(minus(knob, at.position), at.forward);
+  const across = depth > 0 ? (length(minus(step, knob)) / depth) * at.scale : 0;
+  const measure = Math.max(sx * sx + sy * sy, (LEAST_SHARE * across) ** 2);
+  return measure > 0 ? (dx * sx + dy * sy) / measure : 0;
+}
+
+// The least a knob's step counts on screen, as a share of its length across the view; see `stepsAlong`.
+const LEAST_SHARE = 0.25;
+
+/** A drag in progress, ended when the view goes, so that a drag never outlives the editing it belongs to. */
+let ending: (() => void) | undefined;
+onMount(() => () => ending?.());
+
+/** The handle a pointer is over or dragging, which its knob shows as the hover once did. */
+let hotHandle = $state<string | undefined>();
+
+// The knob's drawn radius; a press beyond it, within the larger touch target, that ends as a tap chooses what lies there.
+const KNOB_RADIUS_PX = 9;
+
+/**
+ * A handle dragged: the knob follows the pointer along the path the plane allows it, measured move by move where the knob stands
+ * now, see `stepsAlong`; summed in multiples of its step from where the drag began, which the page applies to the plane as it was
+ * then. Summing small moves follows the knob round its circle, past a half turn too. The camera does not see the drag.
+ *
+ * The press keeps being the drag until it is released or cancelled, wherever the pointer goes: its moves are followed on the
+ * window by its id, so that neither leaving the target nor losing the pointer capture ends it, and a lost capture is only taken
+ * again. Native panning is refused from the very start by the target's `touch-action: none`, which an HTML element honours where
+ * an SVG shape may not, and, for browsers that decide on touch events, by cancelling them while the drag lasts; capture alone
+ * would not stop a page from scrolling. A press that ends as a tap outside the drawn knob chooses the element under it, so that
+ * the larger touch target does not hide the geometry near a knob.
+ */
+function dragHandle(event: PointerEvent, handle: (typeof handles)[number]) {
+  if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0) || view.ondrag === undefined) return;
+  event.preventDefault();
+  event.stopPropagation();
+  ending?.();
+  const target = event.currentTarget as HTMLElement;
+  const capture = () => {
+    try {
+      if (target.isConnected) target.setPointerCapture(event.pointerId);
+    } catch {
+      // The pointer is gone already: its up or cancel ends the drag.
+    }
+  };
+  capture();
+  const box = viewer.getBoundingClientRect();
+  const start = { x: event.clientX, y: event.clientY, time: event.timeStamp };
+  const touch = event.pointerType !== 'mouse';
+  const fromKnob = Math.hypot(event.clientX - box.left - handle.point.x, event.clientY - box.top - handle.point.y);
+  let last = { x: event.clientX - box.left, y: event.clientY - box.top };
+  let travelled = 0;
+  let steps = 0;
+  const ondrag = view.ondrag;
+  hotHandle = handle.id;
+  ondrag({ phase: 'start', id: handle.id });
+  const move = (next: PointerEvent) => {
+    if (next.pointerId !== event.pointerId) return;
+    next.preventDefault();
+    const point = { x: next.clientX - box.left, y: next.clientY - box.top };
+    travelled = Math.max(travelled, Math.hypot(next.clientX - start.x, next.clientY - start.y));
+    const delta = stepsAlong(handle.id, readCamera(viewer as ViewerElement), point.x - last.x, point.y - last.y);
+    last = point;
+    if (delta === 0) return;
+    steps += delta;
+    ondrag({ phase: 'move', id: handle.id, steps });
+  };
+  const blockTouch = (next: TouchEvent) => {
+    if (next.cancelable) next.preventDefault();
+  };
+  const lost = () => {
+    // Still pressed: the drag goes on, its moves followed on the window; capture again where the target still stands.
+    if (ending !== undefined) capture();
+  };
+  const listeners: [EventTarget, string, EventListener, AddEventListenerOptions][] = [
+    [window, 'pointermove', move as EventListener, { capture: true, passive: false }],
+    [window, 'pointerup', ((next: PointerEvent) => end(next, true)) as EventListener, { capture: true }],
+    [window, 'pointercancel', ((next: PointerEvent) => end(next, false)) as EventListener, { capture: true }],
+    [window, 'touchmove', blockTouch as EventListener, { capture: true, passive: false }],
+    [window, 'blur', (() => end(undefined, false)) as EventListener, {}],
+    [target, 'lostpointercapture', lost, {}],
+  ];
+  function end(next: PointerEvent | undefined, released: boolean) {
+    if (next !== undefined && next.pointerId !== event.pointerId) return;
+    for (const [on, type, listener, options] of listeners) on.removeEventListener(type, listener, options);
+    ending = undefined;
+    hotHandle = undefined;
+    try {
+      if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+    } catch {
+      // Released with the pointer already.
+    }
+    ondrag({ phase: 'end', id: handle.id });
+    const tap =
+      released &&
+      next !== undefined &&
+      travelled <= TAP_SLOP_PX[touch ? 'touch' : 'mouse'] &&
+      next.timeStamp - start.time <= TAP_MS &&
+      fromKnob > KNOB_RADIUS_PX + 2;
+    if (tap) {
+      const pick = pickAt({ x: next.clientX - box.left, y: next.clientY - box.top }, touch);
+      if (pick !== undefined) onpick(pick);
+    }
+  }
+  ending = () => end(undefined, false);
+  for (const [on, type, listener, options] of listeners) on.addEventListener(type, listener, options);
+}
+
+/**
+ * Cancels a touch that starts on a handle's target, so that a browser deciding on touch events never begins to pan the page, the
+ * sidebar or the camera; the pointer events, which drive the drag, still come.
+ */
+function holdTouch(node: HTMLElement) {
+  const hold = (event: TouchEvent) => {
+    if (event.cancelable) event.preventDefault();
+  };
+  node.addEventListener('touchstart', hold, { passive: false });
+  return { destroy: () => node.removeEventListener('touchstart', hold) };
+}
+
+const HANDLE_TITLES: Readonly<Record<string, string>> = {
+  move: 'Зсунути площину',
+  'move-second': 'Зсунути другий переріз',
+  tilt: 'Змінити нахил',
+  turn: 'Повернути площину',
+  axis: 'Повернути площину навколо осі',
+};
 </script>
 
 <!-- Display only: drawn over the viewer, it lets every pointer event through to the camera and to the picking above. -->
-<svg class="overlay" style:--section-color={firstColor} style:--second-color={secondColor} aria-hidden="true">
+<svg
+  class="overlay"
+  style:--section-color={firstColor}
+  style:--second-color={secondColor}
+  style:--third-color={thirdColor}
+  aria-hidden="true"
+>
   <!-- The face a plane is measured from, and the one under the pointer while a face is being chosen; under the sections. -->
   {#each view.geometry.faces as face, index (face.name)}
     {@const reference = view.geometry.referenceFace === face.name}
@@ -325,9 +493,39 @@ const labels = $derived.by(() => {
       />
     {/if}
   {/each}
+  <!-- A cylinder's base circles, and the arrow from O along +X that a point's angle φ on a circle is taken from. -->
+  {#each cylinderGuides as guide (guide.key)}
+    <line
+      class={['sphere-guide', guide.marked && 'marked']}
+      x1={guide.a.x}
+      y1={guide.a.y}
+      x2={guide.b.x}
+      y2={guide.b.y}
+      data-guide-plane={guide.plane}
+    />
+  {/each}
+  {#if arrow !== undefined}
+    <line class="guide" x1={arrow.a.x} y1={arrow.a.y} x2={arrow.b.x} y2={arrow.b.y} data-guide="phi-zero" />
+  {/if}
+  <!-- The builder's plane, larger than the cube, outlined under the section it makes; in the error colour while it is the last
+       valid one. -->
+  {#if builder !== undefined}
+    <polygon
+      class={['plane', builder.stale && 'stale']}
+      points={polygonOf(builder.plane)}
+      data-plane="first"
+      data-corners={builder.plane.map((id) => view.geometry.points[id]?.join(' ')).join(';')}
+    />
+    {#if builder.secondPlane !== undefined}
+      <polygon class="plane second" points={polygonOf(builder.secondPlane)} data-plane="second" />
+    {/if}
+    {#if builder.thirdPlane !== undefined}
+      <polygon class="plane third" points={polygonOf(builder.thirdPlane)} data-plane="third" />
+    {/if}
+  {/if}
   {#each sectionOutlines as outline, index (index)}
     {#if outline !== ''}
-      <polygon class={['section', index === 1 && 'second']} points={outline} />
+      <polygon class={['section', index === 1 && 'second', index === 2 && 'third']} points={outline} />
     {/if}
   {/each}
   {#each view.geometry.edges as edge (edge.key)}
@@ -345,36 +543,16 @@ const labels = $derived.by(() => {
         y1={a.y}
         x2={b.x}
         y2={b.y}
+        data-edge={edge.key}
       />
     {/if}
   {/each}
-  <!-- A longitudinal plane's trace on the base: in the section's colour while the plane passes through it. -->
-  {#if view.geometry.trace !== undefined}
-    {@const [a, b] = [at(view.geometry.trace.ends[0]), at(view.geometry.trace.ends[1])]}
-    {#if a !== undefined && b !== undefined}
-      <line
-        class={['trace-line', view.geometry.trace.through ? 'in-plane' : 'selected']}
-        x1={a.x}
-        y1={a.y}
-        x2={b.x}
-        y2={b.y}
-      />
-    {/if}
-  {/if}
-  <!-- A pyramid's height SH, to its actual foot H, along which its plane through a lateral edge and the height runs. -->
-  {#if view.geometry.height !== undefined}
-    {@const [s, h] = [at(view.geometry.height[0]), at(view.geometry.height[1])]}
-    {#if s !== undefined && h !== undefined}
-      <line class="height-line" x1={s.x} y1={s.y} x2={h.x} y2={h.y} />
-      <circle class="height-foot" cx={h.x} cy={h.y} r="4" />
-    {/if}
-  {/if}
   <!-- Lines besides the edges, such as the base diagonals offered: faint while offered, marked when chosen. -->
   {#each view.lines ?? [] as line (line.key)}
     {@const [a, b] = [at(line.ends[0]), at(line.ends[1])]}
     {#if a !== undefined && b !== undefined}
       <line
-        class={['offered', line.state, isHovered({ kind: 'edge', edge: line.key }) && 'hover']}
+        class={['offered', line.state, line.key.startsWith(HELPER_LINE) && 'helper', isHovered(lineOf(line.key)) && 'hover']}
         x1={a.x}
         y1={a.y}
         x2={b.x}
@@ -383,43 +561,15 @@ const labels = $derived.by(() => {
       />
     {/if}
   {/each}
-  <!-- M's edge as chosen, also one that gives no section with the segment, which stays marked until it is changed. -->
+  <!-- The edge a new point is being put on. -->
   {#if pointEdgeEnds !== undefined && pointEdgeEnds[0] !== undefined && pointEdgeEnds[1] !== undefined}
     <line
-      class={['point-edge', view.geometry.pointEdge?.eligible === false && 'ineligible', view.field === 'point' && 'active']}
+      class="point-edge"
       x1={pointEdgeEnds[0].x}
       y1={pointEdgeEnds[0].y}
       x2={pointEdgeEnds[1].x}
       y2={pointEdgeEnds[1].y}
     />
-  {/if}
-  {#if segmentEnds !== undefined && segmentEnds[0] !== undefined && segmentEnds[1] !== undefined}
-    <line
-      class={['segment', view.field === 'segment' && 'active']}
-      x1={segmentEnds[0].x}
-      y1={segmentEnds[0].y}
-      x2={segmentEnds[1].x}
-      y2={segmentEnds[1].y}
-      data-segment={view.geometry.segment === undefined ? undefined : segmentKeyOf(view.geometry.segment.ends)}
-    />
-  {/if}
-  {#if view.field === 'segment' || view.field === 'diagonal' || view.field === 'normal' || view.field === 'trace'}
-    {#each view.vertexTargets as vertex (vertex)}
-      {@const point = at(vertex)}
-      {#if point !== undefined && vertex !== view.pending}
-        <!-- Around the vertex itself; its label stands beside it. -->
-        <circle
-          class={[
-            'target-vertex',
-            view.pending !== undefined && 'eligible',
-            isHovered({ kind: 'vertex', vertex }) && 'hover',
-          ]}
-          cx={point.x}
-          cy={point.y}
-          r="14"
-        />
-      {/if}
-    {/each}
   {/if}
   {#if pendingAt !== undefined}
     <circle class="pending" cx={pendingAt.x} cy={pendingAt.y} r="16" />
@@ -431,9 +581,39 @@ const labels = $derived.by(() => {
       {/if}
     {/if}
   {/if}
-  {#if m !== undefined}
-    <circle class={['m', view.field === 'point' && 'active']} cx={m.x} cy={m.y} r="6" />
+  <!-- An altitude's foot beyond its side: the side's line extended to it, dashed, as the construction draws it. -->
+  {#each builder?.guides ?? [] as [from, to], index (index)}
+    {@const [a, b] = [at(from), at(to)]}
+    {#if a !== undefined && b !== undefined}
+      <line class="guide" x1={a.x} y1={a.y} x2={b.x} y2={b.y} data-guide={index} />
+    {/if}
+  {/each}
+  {#each builderPoints as { id, point } (id)}
+    <circle
+      class={['builder-point', isHovered({ kind: 'point', id }) && 'hover']}
+      cx={point.x}
+      cy={point.y}
+      r="6"
+      data-point={id}
+    />
+  {/each}
+  {#if selectedAt !== undefined}
+    <circle class="pending" cx={selectedAt.x} cy={selectedAt.y} r="16" />
   {/if}
+  <!-- The handles' knobs, drawn only: each takes the pointer through its target above the drawing. -->
+  {#each handles as handle (handle.id)}
+    <g class={['handle', handle.id.startsWith('move') ? 'move' : 'turn', handle.id === 'move-second' && 'second']}>
+      <line class="handle-stem" x1={handle.from.x} y1={handle.from.y} x2={handle.point.x} y2={handle.point.y} />
+      <circle
+        class={['handle-knob', hotHandle === handle.id && 'hot']}
+        cx={handle.point.x}
+        cy={handle.point.y}
+        r={KNOB_RADIUS_PX}
+        data-handle={handle.id}
+        data-position={view.geometry.points[handle.at]?.join(' ')}
+      />
+    </g>
+  {/each}
 </svg>
 <!-- Above every line and fill of the construction, so that each label stays readable, those of hidden vertices too, which a tap
      still chooses; dimmer there, as their edges are dashed. Display only, like the drawing under it. -->
@@ -443,18 +623,39 @@ const labels = $derived.by(() => {
       <PointLabel text={vertexName(label.vertex)} tone={label.hidden ? 'hidden' : 'visible'} />
     </span>
   {/each}
-  {#if m !== undefined}
-    {@const placed = inside(m.x + 12, m.y - 14)}
+  {#each builderPoints as { id, name, point } (id)}
+    {@const placed = inside(point.x + 12, point.y - 14)}
     <span class="label-at" style:transform={`translate(${placed.x}px, ${placed.y}px)`}>
-      <PointLabel text="M" tone="visible" />
+      <PointLabel text={name} tone="visible" />
+    </span>
+  {/each}
+  {#if arrow !== undefined}
+    {@const placed = inside(arrow.b.x + 16, arrow.b.y - 12)}
+    <span class="label-at" style:transform={`translate(${placed.x}px, ${placed.y}px)`}>
+      <PointLabel text="φ = 0°" tone="hidden" />
     </span>
   {/if}
-  {#if foot !== undefined}
-    {@const placed = inside(foot.x + 12, foot.y - 14)}
-    <span class="label-at" style:transform={`translate(${placed.x}px, ${placed.y}px)`}>
-      <PointLabel text="H" tone="visible" />
-    </span>
-  {/if}
+</div>
+<!-- The handles' targets: the only parts of the overlay that take the pointer, so that dragging one moves the plane, not the
+     camera or the page. HTML elements, larger than the knobs for a finger, centred on them. -->
+<div class="handle-targets">
+  {#each handles as handle (handle.id)}
+    <div
+      class="handle-target"
+      style:transform={`translate(${handle.point.x}px, ${handle.point.y}px)`}
+      data-handle-target={handle.id}
+      title={HANDLE_TITLES[handle.id]}
+      role="presentation"
+      use:holdTouch
+      onpointerdown={(event) => dragHandle(event, handle)}
+      onpointerenter={(event) => {
+        if (event.pointerType === 'mouse' && ending === undefined) hotHandle = handle.id;
+      }}
+      onpointerleave={() => {
+        if (ending === undefined) hotHandle = undefined;
+      }}
+    ></div>
+  {/each}
 </div>
 
 <style>
@@ -462,6 +663,7 @@ const labels = $derived.by(() => {
   .overlay {
     --section-line: color-mix(in oklch, var(--section-color), black var(--section-line-shade));
     --second-line: color-mix(in oklch, var(--second-color), black var(--section-line-shade));
+    --third-line: color-mix(in oklch, var(--third-color), black var(--section-line-shade));
     position: absolute;
     inset: 0;
     width: 100%;
@@ -508,6 +710,11 @@ const labels = $derived.by(() => {
     stroke: var(--second-line);
   }
 
+  .section.third {
+    fill: color-mix(in srgb, var(--third-color) 25%, transparent);
+    stroke: var(--third-line);
+  }
+
   .labels {
     position: absolute;
     inset: 0;
@@ -549,19 +756,8 @@ const labels = $derived.by(() => {
     stroke-width: 4px;
   }
 
-  .offered,
-  .trace-line {
+  .offered {
     stroke-linecap: round;
-  }
-
-  .height-line {
-    stroke: var(--color-text);
-    stroke-width: 2px;
-    stroke-dasharray: 4 4;
-  }
-
-  .height-foot {
-    fill: var(--color-text);
   }
 
   .offered.candidate {
@@ -572,17 +768,23 @@ const labels = $derived.by(() => {
   }
 
   /* Chosen, the plane moved off it: marked, but not in the section's colour. */
-  .offered.selected,
-  .trace-line.selected {
+  .offered.selected {
     stroke: var(--color-text);
     stroke-width: 3.5px;
   }
 
   /* Chosen, the plane through it: in the section's colour, as a segment of the plane is. */
-  .offered.in-plane,
-  .trace-line.in-plane {
+  .offered.in-plane {
     stroke: var(--section-line);
     stroke-width: 4px;
+  }
+
+  /* A builder's auxiliary segment while it is neither chosen nor in the plane: solid, unlike a hidden edge's dashes. */
+  .offered.helper.candidate {
+    stroke: var(--color-text);
+    stroke-width: 2px;
+    stroke-dasharray: none;
+    opacity: 0.85;
   }
 
   .offered.hover {
@@ -592,48 +794,11 @@ const labels = $derived.by(() => {
     opacity: 1;
   }
 
-  /* M's edge as chosen: thicker than the solid's own edges. */
+  /* A new point's edge as chosen: thicker than the solid's own edges. */
   .point-edge {
     stroke: var(--color-text);
     stroke-width: 3.5px;
     stroke-linecap: round;
-  }
-
-  .point-edge.active {
-    stroke-width: 5px;
-  }
-
-  /* Chosen, but giving no section with the segment: still shown, marked as the problem. */
-  .point-edge.ineligible {
-    stroke: var(--color-error);
-    stroke-dasharray: 3 6;
-  }
-
-  /* The segment lies in the plane: drawn in its section's colour. */
-  .segment {
-    stroke: var(--section-line);
-    stroke-width: 5px;
-    stroke-linecap: round;
-  }
-
-  .segment.active {
-    stroke-width: 7px;
-  }
-
-  .target-vertex {
-    fill: none;
-    stroke: var(--color-link-hover);
-    stroke-width: 1.5px;
-  }
-
-  .target-vertex.eligible {
-    fill: color-mix(in srgb, var(--color-link-hover) 20%, transparent);
-    stroke-width: 2.5px;
-  }
-
-  .target-vertex.hover {
-    stroke: var(--color-accent);
-    stroke-width: 3px;
   }
 
   .pending {
@@ -642,15 +807,132 @@ const labels = $derived.by(() => {
     stroke-width: 3px;
   }
 
-  .m {
-    fill: var(--section-color);
+  /*
+   * The builder's plane beyond the solid: its dashed outline only, no fill over the solid, so that nothing it covers is hidden
+   * while elements are chosen on the model; the section's own fill shows where it cuts.
+   */
+  .plane {
+    fill: none;
+    stroke: var(--section-line);
+    stroke-width: 1px;
+    stroke-dasharray: 8 6;
+    stroke-linejoin: round;
+  }
+
+  .plane.second {
+    stroke: var(--second-line);
+  }
+
+  .plane.third {
+    stroke: var(--third-line);
+  }
+
+  .plane.stale {
+    stroke: var(--color-error);
+  }
+
+  .sphere-guide {
+    stroke: var(--color-text-muted);
+    stroke-width: 1px;
+    stroke-linecap: round;
+    opacity: 0.7;
+  }
+
+  .sphere-guide.hidden {
+    stroke-dasharray: 2 4;
+    opacity: 0.45;
+  }
+
+  /* A reference plane chosen: its great circle in the reference colour a face chosen as one has. */
+  .sphere-guide.marked {
+    stroke: var(--color-link-hover);
+    stroke-width: 2.5px;
+    opacity: 1;
+  }
+
+  .guide {
+    stroke: var(--color-text-muted);
+    stroke-width: 1.5px;
+    stroke-dasharray: 2 5;
+    stroke-linecap: round;
+  }
+
+  .builder-point {
+    fill: var(--color-text);
     stroke: var(--color-bg);
     stroke-width: 2px;
   }
 
-  .m.active {
+  .builder-point.hover {
     stroke: var(--color-accent);
     stroke-width: 3px;
+  }
+
+  .handle-stem {
+    stroke: var(--section-line);
+    stroke-width: 2px;
+    stroke-dasharray: 3 4;
+  }
+
+  .handle.second .handle-stem {
+    stroke: var(--second-line);
+  }
+
+  .handle-knob {
+    fill: var(--color-surface-raised);
+    stroke: var(--section-line);
+    stroke-width: 3px;
+  }
+
+  .handle.turn .handle-knob {
+    fill: var(--section-color);
+  }
+
+  .handle.second .handle-knob {
+    stroke: var(--second-line);
+  }
+
+  .handle-knob.hot {
+    stroke: var(--color-accent);
+  }
+
+  .handle-targets {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  /*
+   * A zero-size anchor at the knob's centre, its target centred on it: a little larger than the knob for a mouse, a finger's
+   * width on a touch screen. No native panning or zooming starts on it.
+   */
+  .handle-target {
+    --handle-target-size: 24px;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--handle-target-size);
+    height: var(--handle-target-size);
+    margin: calc(var(--handle-target-size) / -2) 0 0 calc(var(--handle-target-size) / -2);
+    border-radius: 50%;
+    cursor: grab;
+    pointer-events: auto;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .handle-target:active {
+    cursor: grabbing;
+  }
+
+  @media (any-pointer: coarse) {
+    .handle-target {
+      --handle-target-size: 44px;
+    }
   }
 
 </style>

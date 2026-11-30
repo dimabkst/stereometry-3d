@@ -1,5 +1,5 @@
 {
-  "name": "@diploma-3d/engine",
+  "name": "@stereometry-3d/engine",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -9,10 +9,14 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./construction": {
+      "types": "./src/construction/index.ts",
+      "default": "./src/construction/index.ts"
     }
   },
   "dependencies": {
-    "@diploma-3d/schema": "workspace:*",
+    "@stereometry-3d/schema": "workspace:*",
     "@gltf-transform/core": "4.5.1",
     "fflate": "0.8.3",
     "manifold-3d": "3.5.4"

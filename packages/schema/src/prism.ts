@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { trapezoidFields, twoSidesAndAngleFields } from './base.ts';
+import { BASE_TYPES, rectangleBaseFields, rhombusBaseFields, trapezoidFields, twoSidesAndAngleFields } from './base.ts';
 import { prismOffsetFields } from './offset.ts';
 import { ratioSchema } from './ratio.ts';
 
@@ -7,7 +7,7 @@ export const PRISM_BASE_SIDES = [3, 4, 5, 6, 8] as const;
 
 export type PrismBaseSides = (typeof PRISM_BASE_SIDES)[number];
 
-export const PRISM_BASE_TYPES = ['regular', 'triangle', 'trapezoid'] as const;
+export const PRISM_BASE_TYPES = BASE_TYPES;
 
 export type PrismBaseType = (typeof PRISM_BASE_TYPES)[number];
 
@@ -32,6 +32,33 @@ export const trianglePrismShapeSchema = z.strictObject({
   ...prismOffsetFields,
 });
 
+/** Prism over a rectangle ABCD, AD = baseSideRatio·AB; see `rectangleBaseFields`. */
+export const rectanglePrismShapeSchema = z.strictObject({
+  kind: z.literal('prism'),
+  baseType: z.literal('rectangle'),
+  ...rectangleBaseFields,
+  heightRatio: ratioSchema,
+  ...prismOffsetFields,
+});
+
+/** Prism over a rhombus ABCD, ∠BAD = baseAngleDeg; see `rhombusBaseFields`. */
+export const rhombusPrismShapeSchema = z.strictObject({
+  kind: z.literal('prism'),
+  baseType: z.literal('rhombus'),
+  ...rhombusBaseFields,
+  heightRatio: ratioSchema,
+  ...prismOffsetFields,
+});
+
+/** Prism over a parallelogram ABCD with AD = baseSideRatio·AB and ∠BAD = baseAngleDeg. */
+export const parallelogramPrismShapeSchema = z.strictObject({
+  kind: z.literal('prism'),
+  baseType: z.literal('parallelogram'),
+  ...twoSidesAndAngleFields,
+  heightRatio: ratioSchema,
+  ...prismOffsetFields,
+});
+
 /** Prism over a trapezoid; see `trapezoidFields`. */
 export const trapezoidPrismShapeSchema = z.strictObject({
   kind: z.literal('prism'),
@@ -49,6 +76,9 @@ export const trapezoidPrismShapeSchema = z.strictObject({
 export const prismShapeSchema = z.discriminatedUnion('baseType', [
   regularPrismShapeSchema,
   trianglePrismShapeSchema,
+  rectanglePrismShapeSchema,
+  rhombusPrismShapeSchema,
+  parallelogramPrismShapeSchema,
   trapezoidPrismShapeSchema,
 ]);
 

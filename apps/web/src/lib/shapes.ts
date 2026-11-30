@@ -1,21 +1,14 @@
 import {
-  axialApexAngles,
   DOVETAIL_PROPORTIONS,
-  type LinkedPart,
-  obliquePlaneContainsAxis,
   ROUND_CONNECTOR_PROPORTIONS,
   ROUND_CONNECTOR_STEPS_MM,
-  ROUND_PAIR_TYPES,
   type TrapezoidKind,
   TWIST_STEPS_MM,
   trapezoidKind,
-} from '@diploma-3d/engine';
+} from '@stereometry-3d/engine';
 import {
   BASE_ANGLE_LIMITS,
   BASE_SHIFT_LIMITS,
-  type BoxFace,
-  type BoxSegment,
-  type BoxVertex,
   CONNECTOR_PROFILES,
   type ConnectorProfile,
   DIAMETRAL_CLEARANCE_LIMITS,
@@ -25,86 +18,36 @@ import {
   MAGNET_LIMITS,
   MAX_LONGEST_DIMENSION_MM,
   MIN_LONGEST_DIMENSION_MM,
-  OBLIQUE_DIRECTION_LIMITS,
-  OBLIQUE_INCLINATION_LIMITS,
   PRISM_BASE_SIDES,
   PRISM_BASE_TYPES,
   type PrismBaseSides,
-  type PrismTopology,
-  PYRAMID_APEX,
   PYRAMID_BASE_TYPES,
   type PyramidBaseType,
   RATIO_LIMITS,
   ROUND_HEIGHT_LIMITS,
   SECTION_PLATE_MARGIN_LIMITS,
   SECTION_PLATE_THICKNESS_LIMITS,
-  SECTION_POSITION_LIMITS,
-  SECTIONS_BY_SHAPE,
-  type SectionType,
   type ShapeKind,
   TWIST_AXIAL_CLEARANCE_LIMITS,
   TWIST_CLEARANCE_LIMITS,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import { formatDecimal, type StepRange } from './decimal.ts';
-import { angleTitle, referenceFaceOf, referenceFaces } from './model/angleConstruction.ts';
-import {
-  type BoxChoices,
-  type BoxContext,
-  type BoxKeysOf,
-  type BoxSolid,
-  boxContextFrom,
-  faceName,
-  isBoxSolid,
-  normalSelection,
-  oppositeEdgePairs,
-  type PairKey,
-  pairOf,
-  pairSelection,
-  type SegmentKey,
-  segmentKey,
-  segmentName,
-  segmentOf,
-  type TraceSelection,
-  traceSelection,
-  vertexName,
-} from './model/box.ts';
+import { type BoxSolid, isBoxSolid } from './model/box.ts';
 import {
   type ConnectorScale,
   connectorScaleOf,
   connectorUnits,
   percentRange,
   physicalRange,
-  planeAngleRange,
   type ScaledConnectorKey,
 } from './model/connectorScale.ts';
-import { diagonalFamilies, familyLabel, familyOf } from './model/diagonalConstruction.ts';
-import {
-  distanceLabels,
-  faceOrientations,
-  facePairOf,
-  facePilotActive,
-  farSideOf,
-  type Placement,
-  placementKeys,
-  positionTitle,
-} from './model/faceConstruction.ts';
-import { entryGroup, entryKindName, entryName, normalEntries } from './model/normalConstruction.ts';
 import {
   activeSection,
-  boxCutHorizontal,
   type ChoiceKey,
   type ConnectorChoice,
   type ConnectorStatus,
+  type CutType,
   canSwitchTiltMode,
-  coneApexKeys,
-  heightFootPercent,
-  LINKED_KEYS,
-  type LinkedDiagram,
-  linkedAlternativeOffered,
-  linkedAxialOffered,
-  linkedDiagram,
-  linkedFieldRange,
-  linkedThinPart,
   type ParameterChoices,
   type ParameterKey,
   type ParameterValues,
@@ -113,7 +56,7 @@ import {
   PLATE_THICKNESS_INCREMENT_MM,
   PLATE_UNAVAILABLE_ELSEWHERE_MESSAGE,
   PLATE_UNAVAILABLE_MESSAGE,
-  type PlanarSectionKeys,
+  PLATES_UNAVAILABLE_MESSAGE,
   plateChosen,
   type SectionChoice,
   type SectionRanges,
@@ -123,16 +66,7 @@ import {
   TWIST_UNSUPPORTED_MESSAGE,
   twistAvailable,
 } from './model/parameters.ts';
-import {
-  type ConstructionField,
-  type PilotDraft,
-  type PointMode,
-  pointTitle,
-  ratioLabels,
-  segmentOptionLabel,
-  segmentTitle,
-  throughPointSelection,
-} from './model/throughPoint.ts';
+import type { BuilderPanel } from './model/planeBuilderView.ts';
 import {
   DIRECTION_LIMITS,
   inclinationRange,
@@ -144,9 +78,8 @@ import {
   type TiltSolid,
   tiltKeys,
 } from './model/tilt.ts';
-import { type TraceTarget, traceTargetOf } from './model/traceConstruction.ts';
 
-export type ShapeOption = {
+type ShapeOption = {
   readonly value: ShapeKind;
   readonly label: string;
 };
@@ -188,7 +121,7 @@ export type NumericField = {
 };
 
 /** A parameter picked from fixed options, such as the base type or the regular polygon. */
-export type ChoiceField = {
+type ChoiceField = {
   readonly type: 'choice';
   readonly key: ChoiceKey;
   readonly label: string;
@@ -201,7 +134,7 @@ export type ChoiceField = {
 };
 
 /** A switch, such as whether the preview moves the parts of a section apart. */
-export type ToggleField = {
+type ToggleField = {
   readonly type: 'toggle';
   readonly key: ToggleKey;
   readonly label: string;
@@ -261,6 +194,11 @@ export type ActionField = {
   readonly action: PanelAction;
   /** Nothing to do now, such as a reset of values that are already the defaults. */
   readonly disabled?: boolean;
+  /**
+   * A section's own action, shown in the sidebar's fixed bar while its group is open instead of among its fields: the picking's
+   * switch as the main one, the section's removal set apart.
+   */
+  readonly sectionBar?: 'main' | 'remove';
 };
 
 export type PanelAction =
@@ -272,6 +210,12 @@ export type PanelAction =
   | 'reset-magnet-allowances'
   | 'add-second-cut'
   | 'remove-second-cut'
+  /** A section by its own action, without a type to choose: the ball's, through its centre. */
+  | 'add-section'
+  | 'remove-section'
+  /** The ball's planes edited on the model, with their height handles, or that editing done. */
+  | 'edit-on-model'
+  | 'edit-done'
   | 'axial-section'
   | 'trace-through'
   | 'normal-manual'
@@ -288,239 +232,15 @@ export type DisclosureGroup = {
   readonly fields: readonly (NumericField | ChoiceField | NoteField | ActionField)[];
 };
 
-/**
- * The lower base of a cylinder's section through a shared generatrix, drawn beside its controls: the base circle, the points
- * A, B and C where the generatrices meet it, the chords AB and AC of the first and the second plane and, with the third plane,
- * BC. Display only; undefined while the construction is not valid, which the diagram answers with the last valid one.
- */
-export type LinkedDiagramField = {
-  readonly type: 'linked-diagram';
+/** A section built from conditions, see `planeBuilder.ts`: its whole panel, which the page computes. */
+type PlaneBuilderField = {
+  readonly type: 'plane-builder';
   readonly key: string;
-  readonly diagram: LinkedDiagram | undefined;
-  /** Which elements each control changes, by the control's key, for highlighting while it is active. */
-  readonly affects: Readonly<Record<string, readonly LinkedElement[]>>;
-};
-
-/** An element of the construction that a control changes, in the diagram and in the 3D preview alike. */
-export type LinkedElement = 'A' | 'B' | 'C' | 'AB' | 'AC' | 'BC' | 'alternative';
-
-/**
- * The name of a section's first or second plane above its fields, with the colour its cut faces have in the preview; shown where
- * two parallel planes are and the fields do not name their plane themselves.
- */
-export type SectionMarkField = {
-  readonly type: 'section-mark';
-  readonly key: string;
-  readonly label: string;
-  readonly tone: 0 | 1;
-};
-
-/**
- * The pilot's plane through a segment and a point M of a cube or a parallelepiped: its two fields, "Відрізок" and "Точка M", each
- * opening its choices on the model or by name; see `throughPoint.ts`. The ratio's two numbers are fields of their own.
- */
-export type ThroughPointField = {
-  readonly type: 'through-point';
-  readonly key: string;
-  /** Through a point M or at an angle: the segment is the same, and its field with it. */
-  readonly method: 'point' | 'angle';
-  readonly methods: readonly { readonly value: 'point' | 'angle'; readonly label: string }[];
-  /** The angle's field, in the way at an angle. */
-  readonly angle: AngleField | undefined;
-  /** The field open now, whose elements the model's picking chooses. */
-  readonly open: ConstructionField | undefined;
-  readonly segment: {
-    /** Whether the segment is a pyramid's edge of its base, the only segments its plane through one is built on. */
-    readonly baseEdge: boolean;
-    readonly title: string | undefined;
-    readonly selected: SegmentKey | '';
-    readonly options: readonly { readonly value: SegmentKey; readonly label: string }[];
-    /** The first vertex picked on the model, waiting for a second one. */
-    readonly pending: string | undefined;
-  };
-  readonly point: {
-    readonly title: string | undefined;
-    readonly selected: SegmentKey | '';
-    readonly options: readonly { readonly value: SegmentKey; readonly label: string }[];
-    readonly mode: PointMode;
-    /** The parts of the edge on either side of M, as the ratio's labels read: "DM", "MD₁". */
-    readonly labels: readonly [string, string] | undefined;
-    readonly fields: readonly [NumericField, NumericField];
-    /** What is wrong with the ratio as typed, said beside it, and which of its two numbers that is about. */
-    readonly ratioError: string | undefined;
-    readonly ratioInvalid: readonly [boolean, boolean];
-  };
-  /** Beneath the fields: the next choice to make, or why the construction gives no section. */
-  readonly status: { readonly tone: 'hint' | 'warning'; readonly text: string } | undefined;
-  /** Why a tap on the model chose nothing. */
-  readonly notice: string | undefined;
-};
-
-/**
- * The angle of a plane through a segment to a face that holds it: the smaller dihedral angle, named with its face, "Кут до ABCD";
- * for an edge, either of its two faces, for a face's diagonal its own.
- */
-export type AngleField = {
-  /** "Кут до ABCD". */
-  readonly title: string;
-  /** "30°", or the text as typed. */
-  readonly value: string;
-  readonly face: BoxFace;
-  /** The faces the angle may be measured from, by name; one for a face's diagonal. */
-  readonly faces: readonly { readonly value: BoxFace; readonly label: string }[];
-  readonly field: NumericField;
-  /** Why the angle as typed gives nothing, said at its field. */
-  readonly error: string | undefined;
-  /**
-   * Whether the other plane at this angle is usable, as the whole request checks it, which "Інше положення перерізу" then gives:
-   * from a valid plane, or as the way back from one that is not.
-   */
-  readonly alternative: boolean;
-  /** Whether a switch to it waits for its model, during which another click does nothing. */
-  readonly switching: boolean;
-};
-
-/** A position of a plane parallel to a face: at the midpoint, or at a ratio of its distances to the face and the opposite one. */
-export type FacePositionField = {
-  readonly which: Placement;
-  /** The construction's field that opens it. */
-  readonly field: ConstructionField;
-  readonly label: string;
-  /** The plane's colour, where there are two. */
-  readonly tone: 0 | 1 | undefined;
-  /** "Посередині", or the ratio as typed. */
-  readonly title: string;
-  readonly mode: PointMode;
-  /** The two distances: "Від ABCD" and "До A₁B₁C₁D₁". */
-  readonly labels: readonly [string, string];
-  readonly keys: readonly [ParameterKey, ParameterKey];
-  /** Why the position gives no section, said beside it, and which of its two numbers that is about. */
-  readonly error: string | undefined;
-  readonly invalid: readonly [boolean, boolean];
-};
-
-/**
- * A plane parallel to a face of a cube or a parallelepiped: its face, picked on the model or by its pair of opposite faces, and
- * its position, with a second plane's where there is one; see `faceConstruction.ts`.
- */
-export type FaceConstructionField = {
-  readonly type: 'face-construction';
-  readonly key: string;
-  readonly open: ConstructionField | undefined;
-  readonly face: {
-    /** The face in effect, as a textbook writes it: "ABCD", and the opposite one. */
-    readonly title: string;
-    readonly opposite: string;
-    /** Whether the far side is a lateral edge, as for a lateral face of a prism with no parallel one, triangular or pentagonal. */
-    readonly oppositeEdge: boolean;
-    /** Whether the far side is a vertex, a pyramid's opposite the face. */
-    readonly oppositeVertex: boolean;
-    /** Its pair, by the pair's first face, which the list shows. */
-    readonly selected: BoxFace;
-    readonly options: readonly { readonly value: BoxFace; readonly label: string }[];
-  };
-  readonly positions: readonly FacePositionField[];
-};
-
-/**
- * The base diagonal of a longitudinal plane, chosen on the model or by name: an n-gonal base's n(n − 3)/2 families, AC and BD of a
- * quadrilateral, each with the upper base's diagonal over it; see `diagonalConstruction.ts`.
- */
-export type DiagonalField = {
-  readonly type: 'diagonal-construction';
-  readonly key: string;
-  readonly open: boolean;
-  /** "AC". */
-  readonly title: string;
-  readonly selected: SegmentKey;
-  readonly options: readonly { readonly value: SegmentKey; readonly label: string }[];
-  /** A first vertex picked on the model, waiting for the opposite one. */
-  readonly pending: string | undefined;
-  /** Why a tap chose nothing. */
-  readonly notice: string | undefined;
-  /** Whether it is a pyramid's, whose plane holds the apex and which has no upper base. */
-  readonly pyramid: boolean;
-};
-
-/**
- * The segment an inclined plane of a cube or a parallelepiped is perpendicular to, chosen on the model or by name: any edge, face's
- * diagonal or the solid's diagonal, which gives the plane's direction only; see `normalConstruction.ts`.
- */
-export type NormalField = {
-  readonly type: 'normal-construction';
-  readonly key: string;
-  readonly open: boolean;
-  /** "AC₁", "бічні ребра", or "не вибрано" while the plane is given by its angles. */
-  readonly title: string;
-  /** What the segment is, said in the open field: "AC₁ — діагональ тіла". */
-  readonly chosen: string | undefined;
-  readonly selected: SegmentKey | '';
-  readonly options: readonly { readonly value: SegmentKey; readonly label: string; readonly group: string }[];
-  /** A first vertex picked on the model, waiting for a second one. */
-  readonly pending: string | undefined;
-};
-
-/**
- * The base element a triangular prism's longitudinal plane runs along: the vertex of a median, an altitude or a bisector, or the
- * side a midline is parallel to, chosen on the model or by name; see `traceConstruction.ts`.
- */
-export type TraceField = {
-  readonly type: 'trace-construction';
-  readonly key: string;
-  readonly open: boolean;
-  readonly label: string;
-  readonly target: TraceTarget;
-  /** "A", "AB", or a pyramid's lateral edge "SA". */
-  readonly title: string;
-  readonly selected: string;
-  readonly options: readonly { readonly value: string; readonly label: string }[];
-  /** How to choose it on the model. */
-  readonly hint: string;
-  /** M of a pyramid's plane through a lateral edge and a point of the base edge opposite, where that is the construction. */
-  readonly point: TracePointField | undefined;
-  /** Why the construction gives no section, beneath its fields: M at a vertex, or a part too thin. */
-  readonly status: { readonly tone: 'hint' | 'warning'; readonly text: string } | undefined;
-};
-
-/** M on a base edge BC, at the midpoint or at BM : MC = a : b, as a pyramid's plane through a lateral edge and M takes it. */
-export type TracePointField = {
-  readonly open: boolean;
-  /** "Середина BC", or "BM : MC = 1 : 2". */
-  readonly title: string;
-  readonly selected: SegmentKey | '';
-  readonly options: readonly { readonly value: SegmentKey; readonly label: string }[];
-  readonly mode: PointMode;
-  /** "BM" and "MC". */
-  readonly labels: readonly [string, string];
-  readonly keys: readonly [ParameterKey, ParameterKey];
-  /** Why M as typed gives no section, said beside it, and which of its two numbers that is about. */
-  readonly error: string | undefined;
-  readonly invalid: readonly [boolean, boolean];
-};
-
-/**
- * The pair of opposite edges of a triangular pyramid an inclined plane is parallel to, picked on the model by either edge or by
- * name: SA and BC, SB and CA, SC and AB; see `PilotChoice` 'pair'.
- */
-export type PairField = {
-  readonly type: 'pair-construction';
-  readonly key: string;
-  readonly open: boolean;
-  /** "SA і BC", or "не вибрано". */
-  readonly title: string;
-  readonly selected: PairKey | '';
-  readonly options: readonly { readonly value: PairKey; readonly label: string }[];
+  readonly panel: BuilderPanel;
 };
 
 export type ParameterField =
-  | PairField
-  | TraceField
-  | NormalField
-  | DiagonalField
-  | FaceConstructionField
-  | ThroughPointField
-  | SectionMarkField
-  | LinkedDiagramField
+  | PlaneBuilderField
   | NumericField
   | ChoiceField
   | ToggleField
@@ -542,6 +262,11 @@ export type ParameterSection = {
    * derive theirs from the current offsets instead.
    */
   readonly status?: { readonly text: string; readonly highlighted: boolean } | undefined;
+  /**
+   * A section's group: shown on a sidebar screen of its own, apart from the figure's parameters, which show an entry to it, or
+   * the way to add one while there is none.
+   */
+  readonly ownScreen?: boolean | undefined;
 };
 
 /** The sidebar of a shape: one line for fixed proportions, otherwise the reference length's help and the groups. */
@@ -562,12 +287,13 @@ export const shapeOptions: readonly ShapeOption[] = [
   { value: 'prism', label: 'Призма' },
   { value: 'pyramid', label: 'Піраміда' },
   { value: 'tetrahedron', label: 'Правильний тетраедр' },
-  { value: 'octahedron', label: 'Октаедр' },
-  { value: 'icosahedron', label: 'Ікосаедр' },
-  { value: 'dodecahedron', label: 'Додекаедр' },
   { value: 'cylinder', label: 'Циліндр' },
   { value: 'cone', label: 'Конус' },
   { value: 'ball', label: 'Куля' },
+  // The other regular polyhedra last: they take no section.
+  { value: 'octahedron', label: 'Октаедр' },
+  { value: 'icosahedron', label: 'Ікосаедр' },
+  { value: 'dodecahedron', label: 'Додекаедр' },
 ];
 
 export const isAvailableShape = (value: string): value is ShapeKind => Object.hasOwn(defaultModelSpecs, value);
@@ -692,6 +418,16 @@ const parallelogramHelp: Help = {
   text: 'Сторонами AB і AD та кутом BAD між ними; протилежні сторони рівні й паралельні: CD = AB, BC = AD.',
 };
 
+const rectangleHelp: Help = {
+  label: 'Як задано прямокутник?',
+  text: 'Сторонами AB і AD; усі кути прямі, протилежні сторони рівні: CD = AB, BC = AD. За AD = AB це квадрат.',
+};
+
+const rhombusHelp: Help = {
+  label: 'Як задано ромб?',
+  text: 'Стороною AB і кутом BAD; усі чотири сторони рівні: AD = BC = CD = AB. За кута 90° це квадрат.',
+};
+
 const trapezoidHelp: Help = {
   label: 'Як задано трапецію?',
   text:
@@ -751,17 +487,18 @@ const section = (
   key: string,
   title: string,
   fields: readonly ParameterField[],
-  options: { help?: Help | undefined; status?: ParameterSection['status'] } = {},
+  options: { help?: Help | undefined; status?: ParameterSection['status']; ownScreen?: boolean } = {},
 ): ParameterSection => ({
   key,
   title,
   fields,
   help: options.help,
   status: options.status,
+  ownScreen: options.ownScreen,
 });
 
 /** What the sidebar shows besides the choices: the tilt input modes, and the valid values that bound the inclination. */
-export type PanelContext = {
+type PanelContext = {
   readonly tiltModes?: TiltModes | undefined;
   readonly values?: ParameterValues | undefined;
   /** The scale that turns connector settings into millimetres; the connector group needs it. */
@@ -776,18 +513,12 @@ export type PanelContext = {
   readonly magnetAllowancesChanged?: boolean | undefined;
   /** A connector replaced by the page, such as on turning a section plate on, said once among the connector's fields. */
   readonly connectorNotice?: string | undefined;
-  /** The pilot's construction as the page has it: the field open, a first vertex picked, why a tap chose nothing. */
-  readonly construction?:
-    | {
-        readonly field: ConstructionField | undefined;
-        readonly pending: BoxVertex | undefined;
-        readonly notice: string | undefined;
-        /** Whether the switch to the other plane at the angle waits for its model. */
-        readonly switching?: boolean | undefined;
-      }
-    | undefined;
-  /** The pilot's construction as drafted, from the request; see `PilotDraft`. */
-  readonly pilotDraft?: PilotDraft | undefined;
+  /** Whether the section's plane is horizontal, its parts the lower and the upper one, as the request found. */
+  readonly cutHorizontal?: boolean | undefined;
+  /** Whether the ball's planes are being edited on the model. */
+  readonly ballEditing?: boolean | undefined;
+  /** The cube's section builder, which replaces its choice of a section's type. */
+  readonly planeBuilder?: BuilderPanel | undefined;
 };
 
 type TiltConfig = {
@@ -863,6 +594,8 @@ const offsetFields = ([x, y]: readonly [ParameterKey, ParameterKey]): TiltGroup[
 const baseTypeNames: Readonly<Record<PyramidBaseType, string>> = {
   regular: 'Правильний багатокутник',
   triangle: 'Трикутник',
+  rectangle: 'Прямокутник',
+  rhombus: 'Ромб',
   parallelogram: 'Паралелограм',
   trapezoid: 'Трапеція',
 };
@@ -875,13 +608,15 @@ const baseNames: Readonly<Record<PrismBaseSides, string>> = {
   8: 'Правильний восьмикутник',
 };
 
-/** The keys of one solid family's base fields; the parallelogram is offered by pyramids only. */
+/** The keys of one solid family's base fields. */
 type BaseFieldKeys = {
   readonly typeKey: 'prismBaseType' | 'pyramidBaseType';
   readonly types: readonly PyramidBaseType[];
   readonly sidesKey: 'prismBaseSides' | 'pyramidBaseSides';
   readonly triangle: readonly [side: ParameterKey, angle: ParameterKey];
-  readonly parallelogram?: readonly [side: ParameterKey, angle: ParameterKey];
+  readonly rectangle: ParameterKey;
+  readonly rhombus: ParameterKey;
+  readonly parallelogram: readonly [side: ParameterKey, angle: ParameterKey];
   readonly trapezoid: { readonly key: string; readonly fields: readonly [ParameterKey, ParameterKey, ParameterKey] };
 };
 
@@ -904,7 +639,10 @@ function baseSection(kind: 'prism' | 'pyramid', keys: BaseFieldKeys, baseType: P
       },
     ],
     triangle: twoSidesAndAngle(keys.triangle, TRIANGLE_NAMES),
-    parallelogram: keys.parallelogram === undefined ? [] : twoSidesAndAngle(keys.parallelogram, PARALLELOGRAM_NAMES),
+    // A rectangle's angle is 90° and a rhombus's sides are equal: neither has the field that would make it another parallelogram.
+    rectangle: [ratioField(keys.rectangle, 'Сторона AD')],
+    rhombus: [{ type: 'number', key: keys.rhombus, label: 'Кут BAD', suffix: '°', range: angleRange }],
+    parallelogram: twoSidesAndAngle(keys.parallelogram, PARALLELOGRAM_NAMES),
     trapezoid: [
       {
         type: 'trapezoid',
@@ -921,6 +659,8 @@ function baseSection(kind: 'prism' | 'pyramid', keys: BaseFieldKeys, baseType: P
   const help: Record<PyramidBaseType, Help | undefined> = {
     regular: undefined,
     triangle: triangleHelp,
+    rectangle: rectangleHelp,
+    rhombus: rhombusHelp,
     parallelogram: parallelogramHelp,
     trapezoid: trapezoidHelp,
   };
@@ -932,6 +672,9 @@ const prismBaseKeys: BaseFieldKeys = {
   types: PRISM_BASE_TYPES,
   sidesKey: 'prismBaseSides',
   triangle: ['prismTriangleSideRatio', 'prismTriangleAngleDeg'],
+  rectangle: 'prismRectangleSideRatio',
+  rhombus: 'prismRhombusAngleDeg',
+  parallelogram: ['prismParallelogramSideRatio', 'prismParallelogramAngleDeg'],
   trapezoid: {
     key: 'prismTrapezoid',
     fields: ['prismTrapezoidSideRatio', 'prismTrapezoidHeightRatio', 'prismTrapezoidShiftRatio'],
@@ -943,6 +686,8 @@ const pyramidBaseKeys: BaseFieldKeys = {
   types: PYRAMID_BASE_TYPES,
   sidesKey: 'pyramidBaseSides',
   triangle: ['pyramidTriangleSideRatio', 'pyramidTriangleAngleDeg'],
+  rectangle: 'pyramidRectangleSideRatio',
+  rhombus: 'pyramidRhombusAngleDeg',
   parallelogram: ['pyramidParallelogramSideRatio', 'pyramidParallelogramAngleDeg'],
   trapezoid: {
     key: 'pyramidTrapezoid',
@@ -954,10 +699,6 @@ const sideAMeaning = 'AB — сторона основи.';
 
 // A cut's position and its distance from the axis move in steps of 5 percentage points; a typed value between them is kept.
 const SECTION_PERCENT_INCREMENT = 5;
-const sectionPositionRange: StepRange = { ...SECTION_POSITION_LIMITS, increment: SECTION_PERCENT_INCREMENT };
-const ANGLE_INCREMENT_DEG = 5;
-const obliqueInclinationRange: StepRange = { ...OBLIQUE_INCLINATION_LIMITS, increment: ANGLE_INCREMENT_DEG };
-const obliqueDirectionRange: StepRange = { ...OBLIQUE_DIRECTION_LIMITS, increment: ANGLE_INCREMENT_DEG };
 
 const sectionNames: Readonly<Record<SectionChoice, string>> = {
   none: 'Без перерізу',
@@ -968,93 +709,7 @@ const sectionNames: Readonly<Record<SectionChoice, string>> = {
   'axis-parallel': 'Паралельно осі',
   'shared-generatrix': 'Через спільну твірну',
   'oblique-apex': 'Через вершину',
-  'face-parallel': 'Паралельно грані',
-  longitudinal: 'Поздовжній',
-  'through-apex': 'Через вершину піраміди',
-  'through-line': 'Через ребро або діагональ',
   inclined: 'Похилий',
-};
-
-const parallelSectionHelp: Help = {
-  label: 'Як задано переріз?',
-  text:
-    'Площина паралельна основам і проходить на заданій відстані від нижньої основи — у відсотках висоти h. Переріз — ' +
-    'круг радіуса r; у похилого циліндра його центр зміщено разом із віссю, а площина не перпендикулярна до осі. ' +
-    'Частини експортуються окремими об’єктами в одному масштабі; розсування змінює лише перегляд. Межі 10–90 % ' +
-    'відсувають площину від основ, але не гарантують, що тонку частину вдасться надрукувати.',
-};
-
-const verticalSectionHelp: Help = {
-  label: 'Як задано переріз?',
-  text:
-    'Площина вертикальна й паралельна осі циліндра. 0% — осьовий переріз. Значення 50% зміщує площину на половину ' +
-    'радіуса основи. Знак визначає бік зміщення.\n\n' +
-    'У прямого циліндра переріз — прямокутник, у похилого в цьому режимі — паралелограм. Зміщення від осі зсуває ' +
-    'площину вбік: ширина перерізу змінюється, а висота лишається тією самою.\n\n' +
-    'Частини 1 і 2 лежать по різні боки площини й експортуються окремими об’єктами в одному масштабі; розсування ' +
-    'змінює лише перегляд. У файлі вони стоять на залишках своїх основ. Межі зміщення відсувають площину від бічної ' +
-    'поверхні, але не гарантують, що тонку частину вдасться надрукувати.',
-};
-
-const axisParallelSectionHelp: Help = {
-  label: 'Як задано переріз?',
-  text:
-    'Площина паралельна осі циліндра — відрізку між центрами основ — навіть у похилого циліндра, тож вона не обов’язково ' +
-    'вертикальна. Її слід на нижній основі — пряма, зміщена від центра основи на задану частку радіуса r у напрямку ' +
-    '«Напрям зміщення» (0° — уздовж осі X, 90° — уздовж осі Y); уздовж осі ця пряма й витягується в площину.\n\n' +
-    '0% — осьовий переріз: площина проходить через центри обох основ. Кнопка «Осьовий переріз» ставить зміщення 0%, ' +
-    'напрям лишається. Переріз прямого циліндра — прямокутник, похилого — паралелограм; зі зміщенням змінюється його ' +
-    'ширина, а не нахил.\n\n' +
-    'Частини 1 і 2 лежать по різні боки площини й експортуються окремими об’єктами в одному масштабі. Межі зміщення ' +
-    'залежать від напрямку й відсувають площину від бічної поверхні, але не гарантують, що тонку частину вдасться ' +
-    'надрукувати.',
-};
-
-const linkedSectionHelp: Help = {
-  label: 'Як задано перерізи?',
-  text:
-    'Два перерізи проходять через одну спільну твірну AA₁ — відрізок бічної поверхні, паралельний осі. Кожна площина ' +
-    'містить цю твірну, тож вона паралельна осі навіть у похилого циліндра. Площини вдруге перетинають бічну поверхню по ' +
-    'твірних BB₁ (перший переріз) і CC₁ (другий переріз).\n\n' +
-    '«Кут між площинами» — менший двогранний кут між ними, від 0° до 90°. Він змінює лише другий переріз: перший і ' +
-    'твірна AA₁ лишаються на місці.\n\n' +
-    '«Повернути обидва перерізи» повертає обидві площини навколо AA₁ на той самий кут, тож кут між ними не змінюється. ' +
-    'Відлік — від осьової площини: 0° означає, що перший переріз проходить через вісь; «Перший переріз — осьовий» ставить ' +
-    '0°, якщо така побудова можлива.\n\n' +
-    'За того самого першого перерізу й кута є дві різні площини другого перерізу — з одного й з іншого боку від першого. ' +
-    '«Інше положення другої площини» вибирає іншу; програма сама цього ніколи не робить. За 90° обидві збігаються.\n\n' +
-    '«Додати третій переріз» проводить площину через BB₁ і CC₁: середня частина тоді — трикутна призма ABCA₁B₁C₁. Без ' +
-    'неї частин три, з нею — чотири; усі експортуються окремими об’єктами в одному масштабі.\n\n' +
-    'Недоступні лише положення, де площина дотикається до циліндра або площини майже збігаються: там частина вироджується. ' +
-    'Циліндр у файлі — многогранник, вписаний у коло, тож поблизу дотику площина майже не відрізає його; це дає вузький ' +
-    'проміжок, який повзунок і кнопки оминають. Тонкі частини дозволено, але програма попереджає, що їх може не вдатися ' +
-    'надрукувати.\n\n' +
-    'На схемі нижньої основи кольори відповідають перегляду: перший переріз, другий і третій. Кут BAC на схемі в похилого ' +
-    'циліндра загалом не дорівнює куту між площинами, тому на схемі його не підписано.',
-};
-
-const obliqueSectionHelp: Help = {
-  label: 'Як задано переріз?',
-  text:
-    'Площина проходить через вибрану точку на осі циліндра: її положення задано у відсотках висоти h від нижньої основи. ' +
-    'Кут вимірюється відносно площини основи. Напрям показує, куди площина піднімається: 0° — уздовж осі X, 90° — уздовж ' +
-    'осі Y. Поворот камери його не змінює, а компас у перегляді показує осі й стрілку підйому.\n\n' +
-    'Поки площина не торкається основ, переріз прямого циліндра — еліпс. Якщо площина перетинає основу, частина межі ' +
-    'перерізу стає відрізком, і це вже не повний еліпс. Кріплення розміщуються за фактичною формою перерізу.\n\n' +
-    'Частини 1 і 2 лежать по різні боки площини й експортуються окремими об’єктами в одному масштабі; розсування змінює ' +
-    'лише перегляд. Межі кута є обмеженнями застосунку: точно горизонтальний і вертикальний перерізи мають окремі режими.',
-};
-
-const coneSectionHelp: Help = {
-  label: 'Як задано переріз?',
-  text:
-    'Площина перерізу паралельна основі. Положення задається у відсотках від висоти конуса: 50% — на половині висоти. ' +
-    'Нижня частина є зрізаним конусом, верхня — меншим конусом. Ближче до вершини переріз стає меншим.\n\n' +
-    'Висота h — відстань від вершини до площини основи, також у похилого конуса; центр перерізу зміщується разом із ' +
-    'відрізком від центра основи до вершини. Однакові висоти не означають однакових об’ємів: на половині висоти верхня ' +
-    'частина має 1/8 об’єму конуса.\n\n' +
-    'Частини експортуються окремими об’єктами в одному масштабі; розсування змінює лише перегляд. Межі 10–90 % відсувають ' +
-    'площину від основи й вершини, але не гарантують, що тонку частину вдасться надрукувати.',
 };
 
 const CONE_PLATE_HELP =
@@ -1089,23 +744,12 @@ const withPlateHelp = (help: Help, throughApex = false, extra?: string): Help =>
 const plateThicknessWindow: StepRange = { ...SECTION_PLATE_THICKNESS_LIMITS, increment: PLATE_THICKNESS_INCREMENT_MM };
 const plateMarginRange: StepRange = { ...SECTION_PLATE_MARGIN_LIMITS, increment: PLATE_MARGIN_INCREMENT_MM };
 
-const coneVerticalSectionHelp: Help = {
-  label: 'Як задано переріз?',
-  text:
-    'Площина вертикальна й паралельна осі конуса — відрізку від центра основи до вершини. 0% — осьовий переріз. Значення ' +
-    '50% зміщує площину на половину радіуса основи. Знак визначає бік зміщення.\n\n' +
-    'Осьовий переріз — трикутник; у похилого конуса він не обов’язково рівнобедрений. Зі зміщенням площина перетинає бічну ' +
-    'поверхню по кривій і не доходить до вершини: чим більше зміщення, тим нижчий переріз.\n\n' +
-    'Частини 1 і 2 лежать по різні боки площини й експортуються окремими об’єктами в одному масштабі; розсування змінює ' +
-    'лише перегляд. У файлі вони стоять на залишках основи. Межі зміщення відсувають площину від бічної поверхні, але не ' +
-    'гарантують, що тонку частину вдасться надрукувати.',
-};
-
 const ballSectionHelp: Help = {
   label: 'Як задано переріз?',
   text:
-    'Переріз кулі площиною — круг. За зміщення 0% площина проходить через центр і ділить кулю на дві півкулі. Додатне ' +
-    'значення піднімає площину, від’ємне — опускає. Що далі площина від центра, то менший круг перерізу.\n\n' +
+    'Переріз кулі площиною — круг. «Додати переріз» ставить площину через центр O: зміщення 0 % ділить кулю на дві ' +
+    'півкулі. Зміщення s — відстань від O до площини у відсотках радіуса кулі R (не діаметра): додатне піднімає ' +
+    'площину, від’ємне — опускає. Радіус перерізу — √(R² − s²): за s = ±R/2 (±50 %) він дорівнює √3/2·R.\n\n' +
     'Частини експортуються окремими об’єктами в одному масштабі; розсування змінює лише перегляд. Межі ±80 % відсувають ' +
     'площину від полюсів, але не гарантують, що тонку частину вдасться надрукувати.',
 };
@@ -1115,36 +759,6 @@ const BALL_SECOND_CUT_HELP =
   'нижню, середню й верхню. Перерізи можуть лежати по різні боки від центра, з одного боку або один — через центр; ' +
   'середня частина має бути не тоншою за десяту частину діаметра. Кріплення однакове на обох перерізах, а для середньої ' +
   'частини враховано обидва.';
-
-const coneObliqueSectionHelp: Help = {
-  label: 'Як задано переріз?',
-  text:
-    'Площина проходить через вибрану точку на осі конуса — відрізку від центра основи до вершини: її положення задано у ' +
-    'відсотках висоти h від основи. Кут вимірюється відносно площини основи. Напрям показує, куди площина піднімається: ' +
-    '0° — уздовж осі X, 90° — уздовж осі Y. Поворот камери його не змінює, а компас у перегляді показує осі й стрілку ' +
-    'підйому.\n\n' +
-    'Поки площина не торкається основи, переріз прямого конуса — еліпс. Якщо площина перетинає основу, частина межі ' +
-    'перерізу стає відрізком. Кріплення розміщуються за фактичною формою перерізу.\n\n' +
-    'Частини 1 і 2 лежать по різні боки площини й експортуються окремими об’єктами в одному масштабі; розсування змінює ' +
-    'лише перегляд. Яка частина містить вершину, а яка основу, залежить від площини. Межі кута є обмеженнями застосунку: ' +
-    'горизонтальний, вертикальний і проведений через вершину перерізи мають окремі режими.',
-};
-
-const coneApexSectionHelp: Help = {
-  label: 'Як задано переріз?',
-  text:
-    'У режимі «Через вершину» площина проходить точно через вершину конуса та перетинає його основу. Переріз є трикутником. ' +
-    'Допустимі кути залежать від форми конуса й напряму нахилу площини.\n\n' +
-    'Вершини трикутника — вершина конуса й кінці хорди на основі; він зазвичай не рівнобедрений. Кут вимірюється відносно ' +
-    'площини основи, напрям показує, куди площина піднімається: компас у перегляді показує осі й стрілку підйому. Межі кута ' +
-    'лишають кожній частині щонайменше десяту частину ширини основи вздовж цього напряму, а площина, що лише торкається ' +
-    'конуса, його не ділить.\n\n' +
-    'Частини 1 і 2 лежать по різні боки площини, обидві стоять у файлі на залишках основи й експортуються окремими ' +
-    'об’єктами в одному масштабі; розсування змінює лише перегляд.',
-};
-
-const axisInPlaneNote = (kind: 'cylinder' | 'cone') =>
-  `Площина містить усю вісь ${kind === 'cone' ? 'конуса' : 'циліндра'}, тому положення точки за висотою не змінює переріз.`;
 
 const connectorNames: Readonly<Record<ConnectorChoice, string>> = {
   none: 'Без кріплення',
@@ -1581,11 +1195,11 @@ function connectorSection(
     })),
   };
   const { dovetail, round } = keys;
-  const cut = activeSection(kind, choices) as SectionType;
+  const cut = activeSection(kind, choices) as CutType;
   // Only a parallel cut has a lower and an upper part wherever it runs, and a box's horizontal plane; the others number theirs.
-  const boxHorizontal = isBoxSolid(kind) && boxCutHorizontal(kind, choices, context.values ?? {});
+  const boxHorizontal = isBoxSolid(kind) && context.cutHorizontal === true;
   const numbered = isBoxSolid(kind) ? !boxHorizontal : cut !== 'parallel-to-bases' && cut !== 'horizontal';
-  const units = connectorUnits(scale, chosen === 'dowel' ? 'dowel' : 'plug', cut);
+  const units = connectorUnits(scale, chosen === 'dowel' ? 'dowel' : 'plug');
   const fittedToSection = chosen === 'plug' || chosen === 'dowel' || chosen === 'twist';
   /** The feasible range that the request computed; the calibration window, or nothing, until it can. */
   const rangeOf = (key: ParameterKey, increment: number, fallback?: StepRange): StepRange | undefined => {
@@ -1851,7 +1465,7 @@ function connectorSection(
         : []),
     ],
   };
-  const helps: Record<SectionType, Record<Exclude<ConnectorChoice, 'none'>, Help>> = {
+  const helps: Record<CutType, Record<Exclude<ConnectorChoice, 'none'>, Help>> = {
     'parallel-to-bases': {
       dovetail: dovetailHelp,
       plug: plugHelp,
@@ -1895,10 +1509,6 @@ function connectorSection(
       twist: twistHelp,
       magnet: magnetHelp(false),
     },
-    'face-parallel': boxHelps(boxHorizontal, entrance),
-    longitudinal: boxHelps(boxHorizontal, entrance),
-    'through-apex': boxHelps(boxHorizontal, entrance),
-    'through-line': boxHelps(boxHorizontal, entrance),
     inclined: boxHelps(boxHorizontal, entrance),
   };
   // A chosen one explains itself; otherwise the disabled option is explained here.
@@ -1987,21 +1597,6 @@ function connectorSection(
 /** A dowel enters each part by half its whole length. */
 const shownHalf = (length: number | undefined) => (length === undefined ? undefined : length / 2);
 
-/** Whether the current valid plane contains the current valid solid's whole axis. */
-function obliqueContainsAxis(
-  kind: 'cylinder' | 'cone',
-  values: ParameterValues | undefined,
-  inclinationKey: ParameterKey,
-  directionKey: ParameterKey,
-): boolean {
-  const heightRatio = kind === 'cone' ? values?.coneHeightRatio : values?.cylinderHeightRatio;
-  const offsetRatio = kind === 'cone' ? values?.coneOffsetRatio : values?.cylinderOffsetRatio;
-  const [inclination, direction] = [values?.[inclinationKey], values?.[directionKey]];
-  if (heightRatio === undefined || offsetRatio === undefined || inclination === undefined || direction === undefined)
-    return false;
-  return obliquePlaneContainsAxis({ kind, heightRatio, offsetRatio }, inclination, direction);
-}
-
 /**
  * "Переріз": optional, so the group starts collapsed with the chosen section in its summary. The position and the
  * separation are shown only while a section is chosen.
@@ -2023,14 +1618,30 @@ function ballPlaneSection(choices: ParameterChoices, context: PanelContext): Par
     };
   };
   const plateNote = 'ball-second-cut-plate';
+  // As a builder's planes, the ball's are moved on the model by their height handles while their editing is open.
+  const editAction: ActionField =
+    context.ballEditing === true
+      ? { type: 'action', key: 'ball-edit-done', label: 'Готово', action: 'edit-done', sectionBar: 'main' }
+      : { type: 'action', key: 'ball-edit-on-model', label: 'Обирати на моделі', action: 'edit-on-model', sectionBar: 'main' };
+  const removeAction: ActionField = {
+    type: 'action',
+    key: 'ball-remove-section',
+    label: 'Прибрати переріз',
+    action: 'remove-section',
+    sectionBar: 'remove',
+  };
   const planes: ParameterField[] = twoPlanes
     ? [
-        { ...offsetField(keys.offset, 'Перший переріз: зміщення від центра'), sectionTone: 0 },
-        { ...offsetField(keys.secondCut.offset, 'Другий переріз: зміщення від центра'), sectionTone: 1 },
+        { ...offsetField('ballSectionOffsetPercent', 'Перший переріз: зміщення від центра'), sectionTone: 0 },
+        { ...offsetField('ballSectionSecondOffsetPercent', 'Другий переріз: зміщення від центра'), sectionTone: 1 },
         { type: 'action', key: 'ball-remove-second-cut', label: 'Прибрати другий переріз', action: 'remove-second-cut' },
+        editAction,
+        removeAction,
       ]
     : [
-        offsetField(keys.offset, 'Зміщення від центра'),
+        offsetField('ballSectionOffsetPercent', 'Зміщення від центра'),
+        editAction,
+        removeAction,
         {
           type: 'action',
           key: 'ball-add-second-cut',
@@ -2054,20 +1665,22 @@ function ballPlaneSection(choices: ParameterChoices, context: PanelContext): Par
   return section(
     'ball-section',
     'Переріз',
-    [
-      {
-        type: 'choice',
-        key: keys.choice,
-        label: 'Тип перерізу',
-        options: [
-          { value: 'none', label: sectionNames.none },
-          { value: 'horizontal', label: sectionNames.horizontal },
+    chosen === 'horizontal'
+      ? [
+          ...planes,
+          // While the planes are edited on the model the ball is shown whole, without its plate: their switches return after.
+          ...(context.ballEditing === true
+            ? []
+            : [{ type: 'toggle' as const, key: keys.separated, label: 'Розсунути частини' }, ...plateFields]),
+        ]
+      : [
+          {
+            type: 'note',
+            key: 'ball-section-start',
+            text: 'Площина пройде через центр кулі; її зміщення задасте числом або ручкою на моделі.',
+          },
+          { type: 'action', key: 'ball-add-section', label: 'Додати переріз', action: 'add-section' },
         ],
-      },
-      ...(chosen === 'horizontal'
-        ? [...planes, { type: 'toggle' as const, key: keys.separated, label: 'Розсунути частини' }, ...plateFields]
-        : []),
-    ],
     {
       help: chosen !== 'horizontal' ? undefined : plateOn ? withPlateHelp(ballSectionHelp, false, BALL_PLATE_HELP) : help,
       status: {
@@ -2075,6 +1688,7 @@ function ballPlaneSection(choices: ParameterChoices, context: PanelContext): Par
           chosen === 'none' ? 'немає' : twoPlanes ? 'два перерізи' : plateOn ? 'з пластиною' : sectionNames[chosen].toLowerCase(),
         highlighted: chosen !== 'none',
       },
+      ownScreen: true,
     },
   );
 }
@@ -2084,11 +1698,12 @@ function ballPlaneSection(choices: ParameterChoices, context: PanelContext): Par
  * no plate fits the current valid solid and cut, which the request knows, and offered while one of them is being typed.
  */
 function plateFieldsOf(
-  kind: 'cylinder' | 'cone' | 'ball',
+  kind: 'cylinder' | 'cone' | 'ball' | BoxSolid,
   keys: NonNullable<(typeof sectionKeys)[ShapeKind]>,
   choices: ParameterChoices,
   context: PanelContext,
   chosen: SectionChoice,
+  paired = false,
 ): ParameterField[] {
   const plate = keys.plate;
   if (plate === undefined) return [];
@@ -2096,7 +1711,11 @@ function plateFieldsOf(
   const thicknessInterval = context.sectionRanges?.[plate.thickness];
   const fits = thicknessInterval !== null;
   const plateNoteId = `${kind}-plate-unavailable`;
-  const unavailableText = chosen === 'parallel-to-bases' ? PLATE_UNAVAILABLE_MESSAGE : PLATE_UNAVAILABLE_ELSEWHERE_MESSAGE;
+  const unavailableText = paired
+    ? PLATES_UNAVAILABLE_MESSAGE
+    : chosen === 'parallel-to-bases'
+      ? PLATE_UNAVAILABLE_MESSAGE
+      : PLATE_UNAVAILABLE_ELSEWHERE_MESSAGE;
   return [
     {
       type: 'toggle',
@@ -2133,1149 +1752,196 @@ function plateFieldsOf(
  */
 export type PreviewHighlight = { readonly materials: readonly string[]; readonly labels: readonly string[] };
 
-/** The preview's materials and vertex names of each element of a section through a shared generatrix. */
-const LINKED_PREVIEW_ELEMENTS: Readonly<Record<LinkedElement, PreviewHighlight>> = {
-  A: { materials: ['guide-AA1'], labels: ['A', 'A1'] },
-  B: { materials: ['guide-BB1'], labels: ['B', 'B1'] },
-  C: { materials: ['guide-CC1'], labels: ['C', 'C1'] },
-  AB: { materials: ['plane-1'], labels: [] },
-  AC: { materials: ['plane-2'], labels: [] },
-  BC: { materials: ['plane-3'], labels: [] },
-  alternative: { materials: ['plane-2', 'guide-CC1'], labels: ['C', 'C1'] },
-};
-
-/**
- * What the preview shows stronger while a control is in use: the elements its group's diagram marks for it, the same in the 3D
- * view; undefined for a control without a diagram's elements.
- */
-export function previewHighlightOf(panel: ShapePanel, activeKey: string | undefined): PreviewHighlight | undefined {
-  if (activeKey === undefined || panel.type !== 'parameters') return undefined;
-  const diagram = panel.sections
-    .flatMap((section) => section.fields)
-    .find((field): field is LinkedDiagramField => field.type === 'linked-diagram');
-  const elements = diagram?.affects[activeKey];
-  if (elements === undefined) return undefined;
-  const parts = elements.map((element) => LINKED_PREVIEW_ELEMENTS[element]);
-  return {
-    materials: [...new Set(parts.flatMap(({ materials }) => materials))],
-    labels: [...new Set(parts.flatMap(({ labels }) => labels))],
-  };
-}
-
-/** How a cylinder's or a cone's second plane is set, after its cut's own explanation. */
-const ROUND_SECOND_CUT_HELP =
-  '«Додати паралельний переріз» додає другу площину, паралельну першій. Перша лишається такою, як її задано, — площина ' +
-  'через вершину й далі проходить через вершину; друга лише паралельна їй. Положення другого перерізу — у відсотках ширини ' +
-  'фігури вздовж спільної нормалі площин: 0 % і 100 % — площини, що лише торкаються фігури з двох боків. Другий переріз ' +
-  'може лежати з будь-якого боку від першого. Дві площини ділять фігуру на три частини; у перегляді перший переріз ' +
-  'помаранчевий, другий — зелений.';
-
-/**
- * A cylinder's or a cone's cut with the second parallel plane's controls before "Розсунути частини": the first plane's name and
- * colour above its fields, the second's position and its removal; or the action that adds it. Two planes take no section plate,
- * whose switch then stays, off, with the reason, as a ball's.
- */
-function withSecondPlane(
-  kind: 'cylinder' | 'cone',
-  keys: PlanarSectionKeys,
-  fields: readonly ParameterField[],
-  twoPlanes: boolean,
-  plateOn: boolean,
-): ParameterField[] {
-  const second = keys.secondCut;
-  if (second === undefined) return [...fields];
-  const plate = keys.plate;
-  const plateNote = `${kind}-second-cut-plate`;
-  const isPlateField = (field: ParameterField) =>
-    plate !== undefined &&
-    (field.key === plate.toggle ||
-      field.key === plate.thickness ||
-      field.key === plate.margin ||
-      field.key.startsWith(`${kind}-plate-`));
-  const own = twoPlanes ? fields.filter((field) => !isPlateField(field)) : [...fields];
-  const separatedAt = own.findIndex((field) => field.key === keys.separated);
-  const at = separatedAt < 0 ? own.length : separatedAt;
-  const block: ParameterField[] = twoPlanes
-    ? [
-        {
-          type: 'number',
-          key: second.offset,
-          label: 'Другий переріз: положення',
-          suffix: '%',
-          range: sectionPositionRange,
-          sectionTone: 1,
-        },
-        { type: 'action', key: `${kind}-remove-second-cut`, label: 'Прибрати другий переріз', action: 'remove-second-cut' },
-      ]
-    : [
-        {
-          type: 'action',
-          key: `${kind}-add-second-cut`,
-          label: 'Додати паралельний переріз',
-          action: 'add-second-cut',
-          ...(plateOn ? { disabled: true } : {}),
-        },
-        ...(plateOn
-          ? [{ type: 'note' as const, key: plateNote, text: 'Паралельний переріз недоступний із січною пластиною.' }]
-          : []),
-      ];
-  const plateAfter: ParameterField[] =
-    twoPlanes && plate !== undefined
-      ? [
-          { type: 'toggle', key: plate.toggle, label: 'Січна пластина', disabled: true, describedBy: plateNote },
-          { type: 'note', key: plateNote, text: 'Січна пластина недоступна з двома паралельними перерізами.' },
-        ]
-      : [];
-  return [
-    ...(twoPlanes
-      ? [{ type: 'section-mark' as const, key: `${kind}-first-section`, label: 'Перший переріз', tone: 0 as const }]
-      : []),
-    ...own.slice(0, at),
-    ...block,
-    ...own.slice(at),
-    ...plateAfter,
-  ];
-}
-
-/** The part of a section through a shared generatrix as a warning names it. */
-const LINKED_PART_NAMES: Readonly<Record<LinkedPart, string>> = {
-  middle: 'Середня частина',
-  'part-1': 'Частина за першим перерізом',
-  'part-2': 'Частина за другим перерізом',
-  'part-3': 'Частина за третім перерізом',
-};
-
-/**
- * The controls of a cylinder's section through a shared generatrix, each saying what it changes: the angle between the planes
- * the second plane alone, the pair's turn both planes about AA1, the explicit action the second plane's other solution, and,
- * further down, the generatrix itself. The diagram shows what each one changes while it is hovered or focused.
- */
-function linkedFields(
-  kind: 'cylinder' | 'cone',
-  linked: NonNullable<PlanarSectionKeys['linked']>,
-  choices: ParameterChoices,
-  values: ParameterValues,
-  toggle: ToggleField,
-): ParameterField[] {
-  const axialKey = `${kind}-linked-axial`;
-  const alternativeKey = `${kind}-linked-alternative`;
-  const thin = linkedThinPart(values, choices);
-  return [
-    {
-      type: 'linked-diagram',
-      key: `${kind}-linked-diagram`,
-      diagram: linkedDiagram(values, choices),
-      affects: {
-        [linked.generatrix]: ['A'],
-        [linked.firstPlane]: ['AB', 'AC', 'B', 'C'],
-        [linked.dihedral]: ['AC', 'C'],
-        [axialKey]: ['AB', 'AC', 'B', 'C'],
-        [alternativeKey]: ['alternative'],
-        [linked.third]: ['BC'],
-      },
-    },
-    {
-      type: 'number',
-      key: linked.dihedral,
-      label: 'Кут між площинами',
-      suffix: '°',
-      range: linkedFieldRange(values, choices, 'dihedral', ANGLE_INCREMENT_DEG),
-    },
-    {
-      type: 'number',
-      key: linked.firstPlane,
-      label: 'Повернути обидва перерізи',
-      suffix: '°',
-      range: linkedFieldRange(values, choices, 'pair', ANGLE_INCREMENT_DEG),
-      describedBy: `${kind}-linked-pair-note`,
-    },
-    { type: 'note', key: `${kind}-linked-pair-note`, text: '0° — перший переріз проходить через вісь' },
-    {
-      type: 'action',
-      key: axialKey,
-      label: 'Перший переріз — осьовий',
-      action: 'linked-axial',
-      ...(linkedAxialOffered(values, choices) ? {} : { disabled: true }),
-    },
-    ...(linkedAlternativeOffered(values, choices)
-      ? [
-          {
-            type: 'action' as const,
-            key: alternativeKey,
-            label: 'Інше положення другої площини',
-            action: 'linked-alternative' as const,
-          },
-        ]
-      : []),
-    { type: 'toggle', key: linked.third, label: 'Додати третій переріз', describedBy: `${kind}-linked-third-note` },
-    { type: 'note', key: `${kind}-linked-third-note`, text: 'Третя площина проходить через дві інші твірні.' },
-    ...(thin === undefined
-      ? []
-      : [
-          {
-            type: 'note' as const,
-            key: `${kind}-linked-thin-note`,
-            tone: 'status' as const,
-            text:
-              `${LINKED_PART_NAMES[thin.part]} має завтовшки лише ${formatDecimal(Math.round(thin.reachMm * 100) / 100)} мм — ` +
-              'її може не вдатися надрукувати. Переріз дозволено; розведіть площини або збільште модель.',
-          },
-        ]),
-    {
-      type: 'disclosure',
-      key: `${kind}-linked-more`,
-      label: 'Додаткові налаштування',
-      fields: [
-        {
-          type: 'number',
-          key: linked.generatrix,
-          label: 'Положення спільної твірної',
-          suffix: '°',
-          range: linkedFieldRange(values, choices, 'generatrix', ANGLE_INCREMENT_DEG),
-        },
-      ],
-    },
-    toggle,
-  ];
-}
-
-function planeSection(kind: 'cylinder' | 'cone', choices: ParameterChoices, context: PanelContext): ParameterSection {
-  const keys = sectionKeys[kind] as PlanarSectionKeys | undefined;
-  if (keys === undefined) throw new Error(`No section fields for ${kind}.`);
-  const chosen = choices[keys.choice];
-  const values = context.values ?? {};
-  const leaning = kind === 'cylinder' && values.cylinderOffsetRatio !== undefined && values.cylinderOffsetRatio !== 0;
-  const axisKeys = keys.axisParallel;
-  const axisInterval = axisKeys === undefined ? undefined : context.sectionRanges?.[axisKeys.offset];
-  const axial = chosen === 'axis-parallel' && axisKeys !== undefined && values[axisKeys.offset] === 0;
-  const apexAxial = kind === 'cone' && choices.coneApexAxial;
-  const coneShape =
-    kind === 'cone' && values.coneHeightRatio !== undefined && values.coneOffsetRatio !== undefined
-      ? ({ kind: 'cone', heightRatio: values.coneHeightRatio, offsetRatio: values.coneOffsetRatio } as const)
-      : undefined;
-  const apexDirection = values[coneApexKeys.direction];
-  const axialAngle =
-    coneShape === undefined || apexDirection === undefined ? undefined : axialApexAngles(coneShape, apexDirection).inclinationDeg;
-  // A cone has one base to be parallel to.
-  const namesOf = (choice: SectionChoice) =>
-    kind === 'cone' && choice === 'parallel-to-bases' ? 'Паралельно основі' : sectionNames[choice];
-  const selector: ChoiceField = {
-    type: 'choice',
-    key: keys.choice,
-    label: 'Тип перерізу',
-    options: (['none', 'parallel-to-bases', 'vertical', 'oblique', 'oblique-apex', 'axis-parallel', 'shared-generatrix'] as const)
-      // A right cylinder's planes parallel to its axis are its vertical ones; a cone has no other. Only a cone has an apex.
-      .filter((value) => value !== 'axis-parallel' || (kind === 'cylinder' && (leaning || chosen === value)))
-      .filter((value) => value !== 'oblique-apex' || kind === 'cone')
-      .filter((value) => value !== 'shared-generatrix' || kind === 'cylinder')
-      .map((value) => ({ value, label: namesOf(value) })),
-  };
-  const { offset, oblique } = keys;
-  const interval = context.sectionRanges?.[offset];
-  const toggle: ToggleField = { type: 'toggle', key: keys.separated, label: 'Розсунути частини' };
-  const noteId = `${kind}-oblique-axis-note`;
-  const containsAxis = obliqueContainsAxis(kind, context.values, oblique.inclination, oblique.direction);
-  const apexAngles = context.sectionRanges?.[coneApexKeys.inclination];
-  const plate = keys.plate;
-  const plateOn = plate !== undefined && choices[plate.toggle];
-  const plateFields = plateFieldsOf(kind, keys, choices, context, chosen);
-  const linked = keys.linked;
-  const details: Record<SectionChoice, ParameterField[]> = {
-    none: [],
-    horizontal: [],
-    'shared-generatrix': linked === undefined ? [] : linkedFields(kind, linked, choices, values, toggle),
-    'face-parallel': [],
-    longitudinal: [],
-    'through-apex': [],
-    'through-line': [],
-    inclined: [],
-    'axis-parallel':
-      axisKeys === undefined
-        ? []
-        : [
-            {
-              type: 'number',
-              key: axisKeys.offset,
-              label: 'Зміщення від осі',
-              suffix: '% r',
-              range:
-                axisInterval === undefined || axisInterval === null
-                  ? undefined
-                  : percentRange(axisInterval, SECTION_PERCENT_INCREMENT),
-            },
-            { type: 'number', key: axisKeys.direction, label: 'Напрям зміщення', suffix: '°', range: obliqueDirectionRange },
-            {
-              type: 'action',
-              key: `${kind}-axial-section`,
-              label: 'Осьовий переріз',
-              action: 'axial-section',
-              ...(axial ? { disabled: true } : {}),
-            },
-            toggle,
-            ...plateFields,
-          ],
-    'parallel-to-bases': [
-      {
-        type: 'number',
-        key: keys.position,
-        label: kind === 'cone' ? 'Від основи' : 'Від нижньої основи',
-        suffix: '% h',
-        range: sectionPositionRange,
-      },
-      toggle,
-      ...plateFields,
-    ],
-    vertical: [
-      {
-        type: 'number',
-        key: offset,
-        label: 'Зміщення від осі',
-        suffix: '% r',
-        range: interval === undefined || interval === null ? undefined : percentRange(interval, SECTION_PERCENT_INCREMENT),
-      },
-      toggle,
-      ...plateFields,
-    ],
-    // A plane through the cone's apex, its own type: the apex stays on it whatever the cone becomes.
-    'oblique-apex': [
-      { type: 'toggle', key: 'coneApexAxial', label: 'Осьовий переріз' },
-      // Held to the axis, the angle follows from the cone and the direction; the own angle waits for the switch to go off.
-      apexAxial
-        ? {
-            type: 'note' as const,
-            key: 'cone-apex-axial-angle',
-            text:
-              `Площина проходить через вершину й центр основи, кут до площини основи — ` +
-              `${axialAngle === undefined ? '—' : formatDecimal(Math.round(axialAngle * 10) / 10)}°.`,
-          }
-        : {
-            type: 'number',
-            key: coneApexKeys.inclination,
-            label: 'Кут до площини основи',
-            suffix: '°',
-            range: apexAngles === undefined || apexAngles === null ? undefined : planeAngleRange(apexAngles, ANGLE_INCREMENT_DEG),
-          },
-      { type: 'number', key: coneApexKeys.direction, label: 'Напрям нахилу', suffix: '°', range: obliqueDirectionRange },
-      toggle,
-      ...plateFields,
-    ],
-    oblique: [
-      {
-        type: 'number',
-        key: oblique.position,
-        label: kind === 'cone' ? 'Точка на осі від основи' : 'Точка на осі від нижньої основи',
-        suffix: '% h',
-        range: sectionPositionRange,
-        ...(containsAxis ? { disabled: true, describedBy: noteId } : {}),
-      },
-      ...(containsAxis ? [{ type: 'note' as const, key: noteId, text: axisInPlaneNote(kind) }] : []),
-      {
-        type: 'number',
-        key: oblique.inclination,
-        label: 'Кут до площини основи',
-        suffix: '°',
-        range: obliqueInclinationRange,
-      },
-      { type: 'number', key: oblique.direction, label: 'Напрям нахилу', suffix: '°', range: obliqueDirectionRange },
-      toggle,
-      ...plateFields,
-    ],
-  };
-  const help: Record<SectionChoice, Help | undefined> = {
-    none: undefined,
-    horizontal: undefined,
-    'face-parallel': undefined,
-    longitudinal: undefined,
-    'through-apex': undefined,
-    'through-line': undefined,
-    inclined: undefined,
-    'axis-parallel': axisParallelSectionHelp,
-    'shared-generatrix': linkedSectionHelp,
-    'parallel-to-bases': kind === 'cone' ? coneSectionHelp : parallelSectionHelp,
-    vertical: kind === 'cone' ? coneVerticalSectionHelp : verticalSectionHelp,
-    oblique: kind === 'cone' ? coneObliqueSectionHelp : obliqueSectionHelp,
-    'oblique-apex': coneApexSectionHelp,
-  };
-  const pairable = (ROUND_PAIR_TYPES as readonly string[]).includes(chosen);
-  const twoPlanes = pairable && secondCutChosen(kind, choices);
-  const basicHelp = help[chosen];
-  const shownHelp =
-    basicHelp === undefined || !pairable ? basicHelp : { ...basicHelp, text: `${basicHelp.text}\n\n${ROUND_SECOND_CUT_HELP}` };
-  // Short enough for the summary line; the cut's type is the first thing its group shows.
-  const withPlate = chosen !== 'none' && plateOn && !twoPlanes;
-  const fields = pairable ? withSecondPlane(kind, keys, details[chosen], twoPlanes, plateOn) : details[chosen];
-  return section(`${kind}-section`, 'Переріз', [selector, ...fields], {
-    help:
-      withPlate && shownHelp !== undefined
-        ? withPlateHelp(shownHelp, chosen === 'oblique-apex', kind === 'cylinder' ? CYLINDER_PLATE_HELP : undefined)
-        : shownHelp,
-    status: {
-      text:
-        chosen === 'none'
-          ? 'немає'
-          : twoPlanes
-            ? 'два перерізи'
-            : withPlate
-              ? 'з пластиною'
-              : axial || (apexAxial && chosen === 'oblique-apex')
-                ? 'осьовий'
-                : chosen === 'shared-generatrix'
-                  ? choices[LINKED_KEYS.third]
-                    ? 'три перерізи'
-                    : 'два перерізи'
-                  : namesOf(chosen).toLowerCase(),
-      highlighted: chosen !== 'none',
-    },
-  });
-}
-
-const BOX_POSITION_TEXT =
-  'Положення — у відсотках ширини фігури вздовж нормалі до площини: 0 % і 100 % — площини через крайні вершини з двох ' +
-  'боків, 50 % — через центр фігури.';
-
-const BOX_PARTS_TEXT =
-  'Частини 1 і 2 лежать по різні боки площини, а горизонтальна площина ділить фігуру на нижню й верхню частини. Вони ' +
-  'експортуються окремими об’єктами в одному масштабі; розсування змінює лише перегляд. Межі відсувають площину від ' +
-  'вершин, ребер і граней, але не гарантують, що тонку частину вдасться надрукувати. Вершини позначено в перегляді.';
-
-/** A pyramid's planes through its apex, and through an edge of its base, which are another family. */
-const pyramidSectionHelps = {
-  'through-apex': {
-    label: 'Як задано переріз?',
-    text:
-      'Площина проходить через вершину S і пряму в площині основи — слід. Слід можна задати кутом до ребра AB і положенням ' +
-      'поперек основи або вибрати лінію основи: діагональ, у трикутника — медіану, висоту чи бісектрису основи або середню ' +
-      'лінію. Інші побудови: через бічне ребро SV і точку ребра основи; через висоту піраміди SH і бічне ребро SV, де H — ' +
-      'основа висоти, тобто проєкція S на площину основи, а не обов’язково центр основи. Висота основи й висота піраміди — ' +
-      'різні відрізки.\n\nПереріз через вершину й слід, що перетинає основу, — трикутник: S і два кінці сліду. Положення сліду — ' +
-      'у відсотках ширини основи поперек нього; площину це не зсуває з вершини.\n\n' +
-      BOX_PARTS_TEXT,
-  },
-  'through-line': {
-    label: 'Як задано переріз?',
-    text:
-      'Площина проходить через вибране ребро основи, але не обов’язково через вершину S.\n\n«За кутом»: площина повертається ' +
-      'навколо ребра від площини основи всередину піраміди, до бічної грані над цим ребром.\n\n«Через точку ребра»: площина ' +
-      'проходить через ребро основи й точку бічного ребра. Наприклад, у SABC через AB і середину SC переріз — трикутник. Кінці ' +
-      'ребра, що дають грань піраміди, а також бічні ребра з того ж кінця, не запропоновано.\n\n' +
-      BOX_PARTS_TEXT,
-  },
-} as const satisfies Record<string, Help>;
-
-/** The plane parallel to a face of a cube or a parallelepiped, by its face and the ratio of its distances. */
-const FACE_CONSTRUCTION_HELP: Help = {
-  label: 'Як задано переріз?',
+const CYLINDER_BUILDER_HELP: Help = {
+  label: 'Як будується переріз циліндра?',
   text:
-    'Площина паралельна вибраній грані й лежить між нею та протилежною гранню. «Посередині» — на однаковій відстані від обох. ' +
-    '«За відношенням» a : b — перше число відповідає відстані від вибраної грані до перерізу, друге — від перерізу до ' +
-    'протилежної грані: 1 : 2 — третина відстані між гранями від вибраної. Протилежна грань задає ті самі площини: якщо ' +
-    'вибрати її, переріз лишається на місці, а відношення читається з іншого боку, 2 : 1. У похилому паралелепіпеді ' +
-    'відстані між гранями перпендикулярні до них.\n\n' +
-    BOX_PARTS_TEXT,
+    'Після «Додати переріз» площина паралельна основам посередині висоти: це лише початкове положення, не умова. Її можна ' +
+    'одразу зсувати чи нахиляти числами або маркерами. Елементи для умов — центри основ O і O₁, вісь OO₁, площини основ, ' +
+    'точки на колах основ, твірні AA₁ (A₁ = A + OO₁), хорди й діаметри основ, точки на відрізках. Побудови самі умов не ' +
+    'додають; умови діють разом, у будь-якому порядку, кожну можна змінити чи видалити.\n\n' +
+    'Осьовий переріз — «Містить вісь»; через хорду AB основи — «Містить відрізок» і «Паралельна до осі» або «Під кутом до ' +
+    'площини» основи; перпендикулярний до осі — «Перпендикулярна до осі». У похилого циліндра «паралельна осі», ' +
+    '«перпендикулярна до осі» й «перпендикулярна до площини основи» — різні умови.\n\n' +
+    'Поле положення залежить від того, як стоїть площина: паралельна основам — висота від нижньої основи у % h; ' +
+    'паралельна осі — зміщення від осі у % r і напрям зміщення; інша — точка, де площина перетинає пряму осі, у % h від O ' +
+    '(може бути й поза відрізком OO₁, якщо площина перетинає основу). Межі й перевірки тонких частин діють за масштабом ' +
+    'друку. Два перерізи через одну твірну: перший — «Містить відрізок» для твірної AA₁ і «через» точку B кола, тоді ' +
+    '«Додати переріз через ту саму твірну» і точка C або «Під кутом до першого перерізу»; замикальний переріз проходить ' +
+    'через BB₁ і CC₁ і відтинає трикутну призму ABCA₁B₁C₁.',
 };
 
-// A plane parallel to a face is the face construction's, with its own help; see `FACE_CONSTRUCTION_HELP`.
-const boxSectionHelps: Readonly<Record<'longitudinal' | 'through-line' | 'inclined', Help>> = {
-  longitudinal: {
-    label: 'Як задано переріз?',
-    text:
-      'Площина паралельна бічним ребрам, тож у похилої фігури вона нахилена разом із ними. Її слід на основі йде під заданим ' +
-      'кутом до ребра AB (проти годинникової стрілки, якщо дивитися згори) або вздовж лінії основи: діагоналі, а в ' +
-      'трикутника — медіани, висоти чи бісектриси з вершини або середньої лінії, паралельної стороні. Висоту основи ' +
-      'проведено з вершини перпендикулярно до прямої протилежної сторони; це не висота призми. Переріз — паралелограм, ' +
-      'у прямої фігури — прямокутник.\n\n' +
-      'Вибрана лінія задає площину, що проходить через неї, і так лишається, хоч би як змінилася фігура. Якщо пересунути ' +
-      'положення, площина лишається паралельною лінії, але вже не проходить через неї; «Провести через цю лінію» повертає ' +
-      'її. Лінію, площина через яку лише торкається фігури, у списку не запропоновано.\n\n' +
-      `${BOX_POSITION_TEXT}\n\n${BOX_PARTS_TEXT}`,
-  },
-  'through-line': {
-    label: 'Як задано переріз?',
-    text:
-      'Площина проходить через вибране ребро або діагональ грані.\n\n' +
-      '«За кутом»: площина повертається навколо цієї прямої від площини грані всередину фігури. 0° і 180° — сама грань, тож ' +
-      'допустимі кути залежать від фігури; на початку кут стоїть посередині допустимих.\n\n' +
-      '«Через точку ребра»: площина проходить через пряму й точку на іншому ребрі. Положення точки — у відсотках довжини ' +
-      'ребра від першої вершини: 0 % і 100 % — вершини, «Середина ребра» ставить 50 %. Точка не може лежати на самій прямій.' +
-      `\n\n${BOX_PARTS_TEXT}`,
-  },
-  inclined: {
-    label: 'Як задано переріз?',
-    text:
-      'Площину задано кутом до площини основи й напрямом, куди вона піднімається: 0° — уздовж осі X, тобто ребра AB, 90° — ' +
-      'уздовж осі Y. Кут 0° дає горизонтальну площину, 90° — вертикальну. Компас у перегляді показує осі.\n\n' +
-      'Спосіб «Перпендикулярно ребру або діагоналі» проводить площину перпендикулярно до ребра, діагоналі грані чи діагоналі ' +
-      'тіла. Наприклад, у кубі площина, перпендикулярна до діагоналі AC₁, біля вершини A дає трикутний переріз, а посередині — ' +
-      'правильний шестикутник. Бічні ребра в цьому списку дають перпендикулярний переріз призми; у похилої призми він ' +
-      'може перетинати й основи, тож його кутів не обов’язково стільки, скільки в основи.\n\n' +
-      `${BOX_POSITION_TEXT}\n\n${BOX_PARTS_TEXT}`,
-  },
+const CONE_BUILDER_HELP: Help = {
+  label: 'Як будується переріз конуса?',
+  text:
+    'Після «Додати переріз» площина паралельна основі посередині висоти: це лише початкове положення, не умова. Її можна ' +
+    'одразу зсувати чи нахиляти числами або маркерами. Елементи для умов — вершина S, центр основи O, вісь SO, площина ' +
+    'основи, точки на колі основи, твірні SA, хорди й діаметри основи, точки на відрізках. Побудови самі умов не додають; ' +
+    'умови діють разом, у будь-якому порядку, кожну можна змінити чи видалити.\n\n' +
+    'Через вершину й хорду AB — «через» S і «Містить відрізок» AB; через твірну SA і точку B — «Містить відрізок» SA і ' +
+    '«через» B; осьовий — «Містить вісь» SO і ще одна умова чи поворот; через хорду під кутом до основи — «Містить ' +
+    'відрізок» AB і «Під кутом до площини» основи. «Через S» сама лишає площину вільною: її ще можна повертати.\n\n' +
+    'Поле положення залежить від того, як стоїть площина: паралельна основі — висота від основи у % h; паралельна осі SO — ' +
+    'зміщення від осі у % r; інша — точка, де площина перетинає пряму SO, у % h від O. У похилого конуса висота h — ' +
+    'відстань від S до площини основи, а не довжина SO. Межі й перевірки тонких частин діють за масштабом друку.',
 };
 
-const BOX_SECOND_CUT_HELP =
-  'Другий переріз паралельний першому й задається відсотком тієї самої ширини фігури, від тієї самої точки відліку, тож ' +
-  'фігура ділиться на три частини. Середня частина має бути не тоншою за десяту частину цієї ширини. Кріплення однакове на ' +
-  'обох перерізах, а для середньої частини враховано обидва.';
-
-const TRACE_ANGLE_RANGE: StepRange = { min: 0, max: 180, increment: ANGLE_INCREMENT_DEG };
-const BOX_INCLINATION_RANGE: StepRange = { min: 0, max: 90, increment: ANGLE_INCREMENT_DEG };
-
 /**
- * How a base's diagonal compares with the others of a regular base, which fall into classes by how many sides they span: a
- * hexagon's shorter and longer ones, the latter through the centre; none where all are equal, as in a pentagon.
+ * A cylinder's or a cone's section by its builder: the builder, then the separation and, with one plane, the section plate
+ * where the request offers one; two planes, parallel or through a generatrix, take none.
  */
-function diagonalClass(topology: PrismTopology, [first, second]: BoxSegment, centre = false): string {
-  const corners = topology.faces[topology.lowerBase] ?? [];
-  const apart = Math.abs(corners.indexOf(first) - corners.indexOf(second));
-  const span = Math.min(apart, topology.sides - apart);
-  const classes = Math.floor(topology.sides / 2) - 1;
-  const through = centre && 2 * span === topology.sides ? ', через центр' : '';
-  if (classes < 2) return through === '' ? '' : ` (${through.slice(2)})`;
-  const names = classes === 2 ? ['коротша', 'довша'] : ['найкоротша', 'середня', 'найдовша'];
-  return ` (${names[span - 2] ?? ''}${through})`;
-}
-
-/** The line of a longitudinal trace, after "через" and after "паралельна", and as an option of its kind. */
-function traceTexts(selection: TraceSelection, topology: PrismTopology, regular: boolean) {
-  const { kind, segment, vertex, equilateral } = selection;
-  const side = segment === undefined ? '' : segmentName(segment);
-  const at = vertex === undefined ? '' : vertexName(vertex);
-  switch (kind) {
-    case 'diagonal': {
-      const suffix = regular && segment !== undefined ? diagonalClass(topology, segment, true) : '';
-      return { through: `діагональ ${side}${suffix}`, parallel: `діагоналі ${side}` };
-    }
-    case 'median':
-      return equilateral
-        ? { through: `медіану з вершини ${at}, вона ж висота й бісектриса`, parallel: `медіані з вершини ${at}` }
-        : { through: `медіану з вершини ${at}`, parallel: `медіані з вершини ${at}` };
-    case 'height':
-      return { through: `висоту основи з вершини ${at}`, parallel: `висоті основи з вершини ${at}` };
-    case 'bisector':
-      return { through: `бісектрису кута ${at}`, parallel: `бісектрисі кута ${at}` };
-    case 'midline':
-      return { through: `середню лінію, паралельну ${side}`, parallel: `середній лінії, паралельній ${side}` };
-    default:
-      return { through: '', parallel: '' };
-  }
-}
-
-const TRACE_KIND_LABELS = {
-  angle: 'Під кутом до ребра AB',
-  diagonal: 'Через діагональ',
-  median: 'Через медіану',
-  height: 'Через висоту основи',
-  bisector: 'Через бісектрису',
-  midline: 'Через середню лінію',
-  'edge-point': 'Через бічне ребро й точку',
-  'height-edge': 'Через висоту піраміди',
-} as const;
-
-/** The median of an equilateral base, which is also its altitude and bisector; the note beside it says so. */
-const EQUILATERAL_MEDIAN_LABEL = 'Через медіану (= висоту)';
-
-/**
- * "Переріз" of a cube or parallelepiped: the mode and its own fields, a second parallel plane, and the separation. The plane's
- * fields keep their meaning whatever the solid becomes: a face, an edge or a diagonal by its letters, positions in percent of
- * the solid's own extent.
- */
-/** The field of the base element a longitudinal plane runs along; see `TraceField`. */
-function traceField(
-  kind: BoxSolid,
-  box: BoxKeysOf,
+function cylinderBuilderSection(
   choices: ParameterChoices,
-  values: ParameterValues,
-  trace: ReturnType<typeof traceSelection>,
-  pyramid: boolean,
   context: PanelContext,
-): TraceField {
-  const open = context.construction?.field === 'trace';
-  const result = ' Слід перерізу на основі показано лінією.';
-  // A prism's upper base stands for the lower one under it; a pyramid has none.
-  const upper = pyramid ? '' : ' (або верхньої основи над нею)';
-  const target = traceTargetOf(trace.kind);
-  if (target === 'side') {
-    return {
-      type: 'trace-construction',
-      key: `${kind}-trace`,
-      open,
-      label: 'Паралельно стороні',
-      target: 'side',
-      title: trace.segment === undefined ? 'не вибрано' : segmentName(trace.segment),
-      selected: trace.segment === undefined ? '' : segmentKey(trace.segment),
-      options: trace.segments.map((segment) => ({ value: segmentKey(segment), label: `Стороні ${segmentName(segment)}` })),
-      hint: `Клацніть сторону основи на моделі${upper}.${result}`,
-      point: undefined,
-      status: undefined,
-    };
-  }
-  if (target === 'lateral') {
-    const shown = (key: ParameterKey) => {
-      const value = values[key];
-      return value === undefined ? '' : formatDecimal(value);
-    };
-    const draft = context.pilotDraft;
-    const edge = trace.segment;
-    const mode = choices[box.TracePointMode];
-    const labels = edge === undefined ? (['BM', 'MC'] as const) : ratioLabels(edge);
-    const error = draft?.status === 'invalid' && draft.problem === 'ratio' ? draft.message : undefined;
-    const keys = [box.TracePointRatioFirst, box.TracePointRatioSecond] as const;
-    const point: TracePointField | undefined =
-      trace.kind !== 'edge-point'
-        ? undefined
-        : {
-            open: context.construction?.field === 'trace-point',
-            title: pointTitle(edge, mode, [shown(keys[0]), shown(keys[1])]) ?? 'не вибрано',
-            selected: edge === undefined ? '' : segmentKey(edge),
-            options: trace.segments.map((segment) => ({ value: segmentKey(segment), label: `Ребро ${segmentName(segment)}` })),
-            mode,
-            labels,
-            keys,
-            error,
-            invalid: keys.map((key) => error !== undefined && (values[key] === undefined || values[key] === 0)) as [
-              boolean,
-              boolean,
-            ],
-          };
-    return {
-      type: 'trace-construction',
-      key: `${kind}-trace`,
-      open,
-      label: 'Бічне ребро',
-      target: 'lateral',
-      title: trace.vertex === undefined ? 'не вибрано' : segmentName([PYRAMID_APEX, trace.vertex]),
-      selected: trace.vertex ?? '',
-      options: trace.vertices.map((vertex) => ({ value: vertex, label: segmentName([PYRAMID_APEX, vertex]) })),
-      hint:
-        trace.kind === 'height-edge'
-          ? 'Клацніть бічне ребро на моделі або його вершину в основі. Площина проходить через це ребро й висоту SH; H — ' +
-            'основа висоти, а не обов’язково центр основи.'
-          : 'Клацніть бічне ребро на моделі або його вершину в основі.',
-      point,
-      status:
-        trace.kind !== 'edge-point'
-          ? undefined
-          : draft?.status === 'incomplete'
-            ? { tone: 'hint', text: draft.message }
-            : draft?.status === 'invalid' && draft.problem !== 'ratio'
-              ? { tone: 'warning', text: draft.message }
-              : undefined,
-    };
-  }
-  return {
-    type: 'trace-construction',
-    key: `${kind}-trace`,
-    open,
-    label: trace.kind === 'bisector' ? 'Кут при вершині' : 'З вершини',
-    target: 'vertex',
-    title: trace.vertex === undefined ? 'не вибрано' : vertexName(trace.vertex),
-    selected: trace.vertex ?? '',
-    options: trace.vertices.map((vertex) => ({ value: vertex, label: vertexName(vertex) })),
-    hint: `Клацніть вершину основи на моделі${upper}.${result}`,
-    point: undefined,
-    status: undefined,
-  };
-}
-
-/** The field of the pair of opposite edges an inclined plane is parallel to; see `PairField`. */
-function pairField(kind: BoxSolid, pair: 'none' | PairKey, pairs: readonly PairKey[], context: PanelContext): PairField {
-  const name = (key: PairKey) => pairOf(key).map(segmentName).join(' і ');
-  return {
-    type: 'pair-construction',
-    key: `${kind}-pair`,
-    open: context.construction?.field === 'pair',
-    title: pair === 'none' ? 'не вибрано' : name(pair),
-    selected: pair === 'none' ? '' : pair,
-    options: pairs.map((key) => ({ value: key, label: name(key) })),
-  };
-}
-
-/** The field of the segment an inclined plane is perpendicular to; see `NormalField`. */
-function normalField(
-  kind: BoxSolid,
-  box: BoxKeysOf,
-  choices: ParameterChoices,
-  topology: PrismTopology,
-  context: PanelContext,
-): NormalField {
-  const entries = normalEntries(topology);
-  const along = choices[box.NormalAlong];
-  const chosen = along === 'none' ? undefined : entries.find(({ key }) => key === along);
-  return {
-    type: 'normal-construction',
-    key: `${kind}-normal`,
-    open: context.construction?.field === 'normal',
-    title: chosen === undefined ? 'не вибрано' : chosen.kind === 'lateral' ? 'бічні ребра' : entryName(chosen),
-    chosen: chosen === undefined ? undefined : `${entryName(chosen)} — ${entryKindName(chosen)}`,
-    selected: chosen?.key ?? '',
-    options: entries.map((entry) => ({ value: entry.key, label: entryName(entry), group: entryGroup(entry) })),
-    pending: context.construction?.pending === undefined ? undefined : vertexName(context.construction.pending),
-  };
-}
-
-/** The face construction's field from the choices in effect; see `FaceConstructionField`. */
-function faceConstructionField(
-  kind: BoxSolid,
-  box: BoxKeysOf,
-  choices: ParameterChoices,
-  solid: BoxContext,
-  values: ParameterValues,
-  context: PanelContext,
-  twoPlanes: boolean,
-): FaceConstructionField {
-  const { topology } = solid;
-  const face = choices[box.Face];
-  const labels = distanceLabels(solid, face);
-  const draft = context.pilotDraft;
-  const shown = (key: ParameterKey) => {
-    const value = values[key];
-    return value === undefined ? '' : formatDecimal(value);
-  };
-  const position = (which: Placement): FacePositionField => {
-    const keys = placementKeys(box, which);
-    const mode = choices[keys.mode];
-    const error = draft?.status === 'invalid' && (draft.position ?? 'first') === which ? draft.message : undefined;
-    // A number that is not valid or puts the plane on a face, or both numbers where they are zeros.
-    const flagged = (key: ParameterKey) =>
-      error !== undefined &&
-      mode === 'ratio' &&
-      draft?.status === 'invalid' &&
-      draft.problem !== 'thin' &&
-      (values[key] === undefined || values[key] === 0);
-    return {
-      which,
-      field: which === 'first' ? 'position' : 'second-position',
-      label: which === 'first' ? 'Положення' : 'Другий переріз',
-      tone: twoPlanes ? (which === 'first' ? 0 : 1) : undefined,
-      title: positionTitle(mode, [shown(keys.first), shown(keys.second)]),
-      mode,
-      labels,
-      keys: [keys.first, keys.second],
-      error,
-      invalid: [flagged(keys.first), flagged(keys.second)],
-    };
-  };
-  return {
-    type: 'face-construction',
-    key: `${kind}-face-construction`,
-    open: context.construction?.field,
-    face: {
-      title: faceName(topology, face),
-      opposite: farSideOf(solid, face).name,
-      oppositeEdge: farSideOf(solid, face).edge,
-      oppositeVertex: farSideOf(solid, face).vertex,
-      selected: facePairOf(solid, face),
-      // A pair of parallel faces under one name, a face with none, as a triangular or a pentagonal prism's lateral face, alone.
-      options: faceOrientations(solid).map((orientation) => ({
-        value: orientation.face,
-        label:
-          orientation.opposite === undefined
-            ? faceName(topology, orientation.face)
-            : `${faceName(topology, orientation.face)} ∥ ${faceName(topology, orientation.opposite)}`,
-      })),
-    },
-    positions: twoPlanes ? [position('first'), position('second')] : [position('first')],
-  };
-}
-
-/** Why a second plane, the parts set apart and their download wait while the pilot's construction gives no section. */
-const CONSTRUCTION_BLOCKED_NOTE =
-  'Паралельний переріз, розсування частин і завантаження стануть доступні, щойно побудова дасть переріз.';
-
-/** The pilot's construction field from the choices in effect; see `ThroughPointField`. */
-function throughPointField(
-  kind: BoxSolid,
-  box: BoxKeysOf,
-  choices: ParameterChoices,
-  solid: BoxContext,
-  values: ParameterValues,
-  context: PanelContext,
-): ThroughPointField {
-  const selection = throughPointSelection(box, choices as unknown as BoxChoices, solid);
-  const { segment, pointEdge, mode } = selection;
-  const labels = pointEdge === undefined ? undefined : ratioLabels(pointEdge);
-  const draft = context.pilotDraft;
-  const ratioError = draft?.status === 'invalid' && draft.problem === 'ratio' ? draft.message : undefined;
-  // A number that is not valid, or both numbers where they are zeros.
-  const ratioInvalid = [box.PointRatioFirst, box.PointRatioSecond].map(
-    (key) => ratioError !== undefined && (values[key] === undefined || values[key] === 0),
-  ) as [boolean, boolean];
-  // An edge chosen earlier that gives no section with this segment stays chosen and named, though not offered.
-  const ineligible =
-    pointEdge === undefined || selection.pointEdgeEligible
-      ? []
-      : [
-          {
-            value: segmentKey(pointEdge),
-            label: `Ребро ${segmentName(pointEdge)} — не дає перерізу`,
-            disabled: true,
-          },
-        ];
-  const ratioField = (key: ParameterKey, label: string): NumericField => ({
-    type: 'number',
-    key,
-    label,
-    suffix: '',
-    range: { min: 0, max: 100, increment: 1 },
-  });
-  const texts = (key: ParameterKey) => {
-    const value = values[key];
-    return value === undefined ? '' : formatDecimal(value);
-  };
-  const method = choices[box.LineMethod];
-  const angleError = draft?.status === 'invalid' && draft.problem === 'angle' ? draft.message : undefined;
-  const face = segment === undefined ? undefined : referenceFaceOf(solid.topology, segment, choices[box.LineFace]);
-  const angle: AngleField | undefined =
-    method !== 'angle' || segment === undefined || face === undefined
-      ? undefined
-      : {
-          title: angleTitle(solid.topology, face),
-          value: values[box.LineDihedralDeg] === undefined ? '…' : `${texts(box.LineDihedralDeg)}°`,
-          face,
-          faces: referenceFaces(solid.topology, segment).map((option) => ({
-            value: option,
-            label: faceName(solid.topology, option),
-          })),
-          field: {
-            type: 'number',
-            key: box.LineDihedralDeg,
-            label: angleTitle(solid.topology, face),
-            suffix: '°',
-            range: { min: 0, max: 90, increment: 1 },
-          },
-          error: angleError,
-          alternative: draft !== undefined && 'alternative' in draft && draft.alternative === true,
-          switching: context.construction?.switching === true,
-        };
-  return {
-    type: 'through-point',
-    key: `${kind}-through-point`,
-    method,
-    methods: (['point', 'angle'] as const).map((value) => ({
-      value,
-      label: value === 'angle' ? 'За кутом' : 'Через точку ребра',
-    })),
-    angle,
-    open: context.construction?.field,
-    segment: {
-      baseEdge: solid.topology.kind === 'pyramid',
-      title: segmentTitle(segment),
-      selected: segment === undefined ? '' : segmentKey(segment),
-      options: selection.segments.map((option) => ({ value: segmentKey(option.segment), label: segmentOptionLabel(option) })),
-      pending: context.construction?.pending === undefined ? undefined : vertexName(context.construction.pending),
-    },
-    point: {
-      title: pointTitle(pointEdge, mode, [texts(box.PointRatioFirst), texts(box.PointRatioSecond)]),
-      selected: pointEdge === undefined ? '' : segmentKey(pointEdge),
-      options: [
-        ...selection.pointEdges.map((edge) => ({ value: segmentKey(edge), label: `Ребро ${segmentName(edge)}` })),
-        ...ineligible,
-      ],
-      mode,
-      labels,
-      fields: [
-        ratioField(box.PointRatioFirst, labels?.[0] ?? 'Перша частина'),
-        ratioField(box.PointRatioSecond, labels?.[1] ?? 'Друга частина'),
-      ],
-      ratioError,
-      ratioInvalid,
-    },
-    status:
-      draft?.status === 'incomplete'
-        ? { tone: 'hint', text: draft.message }
-        : draft?.status === 'invalid' && draft.problem !== 'ratio' && draft.problem !== 'angle'
-          ? { tone: 'warning', text: draft.message }
-          : undefined,
-    notice: context.construction?.notice,
-  };
-}
-
-function boxPlaneSection(kind: BoxSolid, choices: ParameterChoices, context: PanelContext): ParameterSection {
+  kind: 'cylinder' | 'cone' = 'cylinder',
+): ParameterSection {
   const keys = sectionKeys[kind];
-  const box = keys?.box;
-  const second = keys?.secondCut;
-  if (keys === undefined || box === undefined || second === undefined) throw new Error(`No section fields for ${kind}.`);
+  const builder = context.planeBuilder;
+  if (keys === undefined) throw new Error(`No section fields for the ${kind}.`);
+  // A panel asked for without the page's builder has nothing to show in its section group.
+  if (builder === undefined)
+    return section(`${kind}-section`, 'Переріз', [], { status: { text: 'немає', highlighted: false }, ownScreen: true });
   const chosen = choices[keys.choice];
-  const values = context.values ?? {};
-  const twoPlanes = choices[second.toggle];
-  // The pilot's construction that gives no section yet: what needs its section waits.
-  const facePilot = chosen === 'face-parallel' && facePilotActive(box, choices as unknown as BoxChoices);
-  const drafting =
-    (chosen === 'through-line' || facePilot) &&
-    (context.pilotDraft?.status === 'incomplete' || context.pilotDraft?.status === 'invalid');
-  const rangeOf = (key: ParameterKey, fallback: StepRange, increment = SECTION_PERCENT_INCREMENT): StepRange | undefined => {
-    const interval = context.sectionRanges?.[key];
-    if (interval === undefined) return fallback;
-    return interval === null ? undefined : planeAngleRange(interval, increment);
-  };
-  const percentField = (key: ParameterKey, label: string): NumericField => ({
-    type: 'number',
-    key,
-    label,
-    suffix: '%',
-    range: rangeOf(key, sectionPositionRange),
-  });
-  const note = (key: string, text: string): NoteField => ({ type: 'note', key: `${kind}-${key}`, text });
-  const action = (key: string, label: string, panelAction: PanelAction, disabled = false): ActionField => ({
-    type: 'action',
-    key: `${kind}-${key}`,
-    label,
-    action: panelAction,
-    ...(disabled ? { disabled: true } : {}),
-  });
-  const position = (label: string) =>
-    percentField(
-      box.SectionPercent,
-      twoPlanes ? `Перший переріз: ${label}` : `${label.charAt(0).toUpperCase()}${label.slice(1)}`,
-    );
-  // A range not yet known allows everything; null, nothing.
-  const allows = (interval: { readonly min: number; readonly max: number } | null | undefined, value: number) =>
-    interval === undefined || (interval !== null && value >= interval.min && value <= interval.max);
-  // Only the choices that lead to a usable plane of this solid are offered, each list given those before it.
-  const solid = boxContextFrom(kind, values, choices);
-  const { topology } = solid;
-  const trace = traceSelection(box, choices, solid);
-  const traceText = traceTexts(trace, topology, solid.regular);
-  const through = trace.kind !== 'angle' && choices[box.TraceThrough];
-  const along = normalSelection(box, choices, solid);
-  const families = diagonalFamilies(trace.segments, topology.kind !== 'pyramid');
-  const diagonal = trace.segment === undefined ? undefined : familyOf(families, trace.segment);
-  // Every box solid's trace is picked in a construction's own field, with its named list: a base diagonal, a base vertex or side,
-  // or a pyramid's lateral edge; a trace at an angle to AB is the one given by a number.
-  const traceReference: ParameterField[] =
-    trace.kind === 'diagonal'
-      ? diagonal === undefined
-        ? []
-        : [
-            {
-              type: 'diagonal-construction',
-              key: `${kind}-diagonal`,
-              open: context.construction?.field === 'diagonal',
-              title: segmentName(diagonal.lower),
-              selected: diagonal.key,
-              // A regular base's diagonals by their lengths too: a hexagon's AC is shorter than AD, which passes through the centre.
-              options: families.map((family) => ({
-                value: family.key,
-                label: `${familyLabel(family)}${solid.regular ? diagonalClass(topology, family.lower, true).replace(/^ \((.*)\)$/, ' — $1') : ''}`,
-              })),
-              pending: context.construction?.pending === undefined ? undefined : vertexName(context.construction.pending),
-              notice: context.construction?.notice,
-              pyramid: topology.kind === 'pyramid',
-            },
-          ]
-      : traceTargetOf(trace.kind) !== undefined
-        ? [traceField(kind, box, choices, values, trace, topology.kind === 'pyramid', context)]
-        : [{ type: 'number', key: box.TraceAngleDeg, label: 'Кут сліду до AB', suffix: '°', range: TRACE_ANGLE_RANGE }];
-  const throughVertex = trace.kind === 'median' || trace.kind === 'height' || trace.kind === 'bisector';
-  const sameNote: ParameterField[] = !throughVertex
-    ? []
-    : trace.equilateral && trace.kind === 'median'
-      ? [
-          note(
-            'trace-equilateral',
-            'В основі рівносторонній трикутник: медіана, висота й бісектриса з однієї вершини збігаються.',
-          ),
-        ]
-      : trace.vertex !== undefined && trace.sameLines.length === 3
-        ? [
-            note(
-              'trace-same',
-              `З вершини ${vertexName(trace.vertex)} медіана, висота й бісектриса збігаються: трикутник рівнобедрений.`,
-            ),
-          ]
-        : [];
-  const pyramid = topology.kind === 'pyramid';
-  const pair = pairSelection(box, choices, solid);
-  const pairs = oppositeEdgePairs(topology);
-  const constrained = along !== 'none' || pair !== 'none';
-  const pairName = (key: PairKey) => pairOf(key).map(segmentName).join(' і ');
-  const footPercent = heightFootPercent(kind, choices, values);
-  const modeFields: Record<'face-parallel' | 'longitudinal' | 'through-apex' | 'through-line' | 'inclined', ParameterField[]> = {
-    'through-apex': [
-      {
-        type: 'choice',
-        key: box.Trace,
-        label: 'Слід на основі',
-        options: trace.kinds.map((kindOption) => ({
-          value: kindOption,
-          label: kindOption === 'median' && trace.equilateral ? EQUILATERAL_MEDIAN_LABEL : TRACE_KIND_LABELS[kindOption],
-        })),
-      },
-      ...traceReference,
-      ...sameNote,
-      ...(trace.kind === 'angle'
-        ? [
-            percentField(box.SectionPercent, twoPlanes ? 'Перший переріз: слід' : 'Положення сліду'),
-            note('apex-angle', 'Слід перетинає основу; площина завжди проходить через вершину S.'),
-          ]
-        : [
-            note(
-              'apex-through',
-              trace.kind === 'edge-point' && trace.vertex !== undefined && trace.segment !== undefined
-                ? `Площина проходить через бічне ребро ${segmentName([PYRAMID_APEX, trace.vertex])} і точку ребра ${segmentName(trace.segment)}.`
-                : trace.kind === 'height-edge' && trace.vertex !== undefined
-                  ? `Площина проходить через висоту піраміди SH і бічне ребро ${segmentName([PYRAMID_APEX, trace.vertex])}; ` +
-                    'H — основа висоти, а не обов’язково центр основи.'
-                  : trace.kind === 'diagonal' && trace.segment !== undefined
-                    ? `Діагональний переріз: площина проходить через вершину S і діагональ ${traceText.through.replace('діагональ ', '')}.`
-                    : `Площина проходить через вершину S і ${traceText.through}.`,
-            ),
-          ]),
-    ],
-    'face-parallel': [faceConstructionField(kind, box, choices, solid, values, context, twoPlanes)],
-    longitudinal: [
-      {
-        type: 'choice',
-        key: box.Trace,
-        label: 'Слід на основі',
-        options: trace.kinds.map((kindOption) => ({
-          value: kindOption,
-          label: kindOption === 'median' && trace.equilateral ? EQUILATERAL_MEDIAN_LABEL : TRACE_KIND_LABELS[kindOption],
-        })),
-      },
-      ...traceReference,
-      ...sameNote,
-      position('положення'),
-      ...(trace.kind === 'angle'
-        ? []
-        : through
-          ? [
-              note(
-                'trace-through',
-                trace.kind === 'diagonal' && trace.segment !== undefined
-                  ? `Діагональний переріз: площина проходить через ${traceText.through} і бічні ребра ` +
-                      `${segmentName([trace.segment[0], `${trace.segment[0]}1` as BoxVertex])} та ` +
-                      `${segmentName([trace.segment[1], `${trace.segment[1]}1` as BoxVertex])}.`
-                  : `Площина проходить через ${traceText.through} і паралельна бічним ребрам.`,
-              ),
-            ]
-          : [
-              note(
-                'trace-parallel',
-                trace.kind === 'diagonal' && trace.segment !== undefined
-                  ? `Площина паралельна діагональному перерізу через ${segmentName(trace.segment)}, але не проходить через ` +
-                      'діагональ.'
-                  : `Площина паралельна ${traceText.parallel}, але не проходить через неї.`,
-              ),
-              action('trace-through', 'Провести через цю лінію', 'trace-through'),
-            ]),
-    ],
-    // A plane through a segment, by a point or at an angle, is built in one construction, whose way is chosen within it, so that
-    // the segment and the plane go with the change; a pyramid's segment is an edge of its base.
-    'through-line': [throughPointField(kind, box, choices, solid, values, context)],
-    inclined: [
-      ...(!constrained
-        ? [
-            {
-              type: 'number' as const,
-              key: box.PlaneInclinationDeg,
-              label: 'Кут до площини основи',
-              suffix: '°',
-              range: BOX_INCLINATION_RANGE,
-            },
-            {
-              type: 'number' as const,
-              key: box.PlaneDirectionDeg,
-              label: 'Напрям нахилу',
-              suffix: '°',
-              range: obliqueDirectionRange,
-            },
-          ]
-        : [
-            note(
-              'normal-along-note',
-              pair !== 'none'
-                ? `Площина паралельна ребрам ${pairName(pair)}, але не обов’язково проходить через них.`
-                : along === 'A-A1' && !pyramid
-                  ? 'Площина перпендикулярна до бічних ребер.'
-                  : `Площина перпендикулярна до відрізка ${segmentName(segmentOf(along as SegmentKey))}: він задає лише ` +
-                    'напрям, а положення площини — поле нижче, тож сам відрізок вона може й не перетинати.',
-            ),
-          ]),
-      position('положення'),
-      ...(pair !== 'none' && footPercent !== undefined && allows(context.sectionRanges?.[box.SectionPercent], footPercent)
-        ? [
-            action(
-              'height-foot',
-              'Через основу висоти',
-              'height-foot',
-              values[box.SectionPercent] !== undefined && Math.abs((values[box.SectionPercent] as number) - footPercent) < 1e-6,
-            ),
-          ]
-        : []),
-      // Out of a plane perpendicular to a segment or parallel to two edges by its angles, which start where the plane is; into
-      // a plane perpendicular to a prism's lateral edges, which are all parallel, a pyramid's are not.
-      ...(constrained ? [action('normal-manual', 'Змінити нахил', 'normal-manual')] : []),
-      // A triangular pyramid's pair of opposite edges, picked on the model or by name; another solid has no such pairs.
-      ...(pairs.length === 0 ? [] : [pairField(kind, pair, pairs, context)]),
-      // The segment the plane is perpendicular to, picked on the model or by name: a prism's lateral edges among them, AA₁
-      // standing for them all.
-      normalField(kind, box, choices, topology, context),
-    ],
-  };
-  const isMode = (value: SectionChoice): value is keyof typeof modeFields => Object.hasOwn(modeFields, value);
-  const planes: ParameterField[] = !isMode(chosen)
-    ? []
-    : [
-        ...(twoPlanes && !facePilot
-          ? [{ type: 'section-mark' as const, key: `${kind}-first-section`, label: 'Перший переріз', tone: 0 as const }]
-          : []),
-        ...modeFields[chosen],
-        ...(drafting ? [note('construction-blocked', CONSTRUCTION_BLOCKED_NOTE)] : []),
-        ...(twoPlanes
-          ? [
-              // The face construction shows its second plane's position among its own fields.
-              ...(facePilot ? [] : [{ ...percentField(second.offset, 'Другий переріз: положення'), sectionTone: 1 as const }]),
-              ...(chosen === 'through-line'
-                ? [note('second-from', 'Відсотки — тієї самої ширини фігури, що й для першого перерізу.')]
-                : []),
-              action('remove-second-cut', 'Прибрати другий переріз', 'remove-second-cut'),
-            ]
-          : [action('add-second-cut', 'Додати паралельний переріз', 'add-second-cut', drafting)]),
-        {
-          type: 'toggle',
-          key: keys.separated,
-          label: 'Розсунути частини',
-          ...(drafting ? { disabled: true, describedBy: `${kind}-construction-blocked` } : {}),
-        },
-      ];
-  const help = !isMode(chosen)
-    ? undefined
-    : chosen === 'through-apex' || (pyramid && chosen === 'through-line')
-      ? pyramidSectionHelps[chosen]
-      : chosen === 'face-parallel'
-        ? FACE_CONSTRUCTION_HELP
-        : boxSectionHelps[chosen];
+  const linked = builder.linked !== undefined && 'editing' in builder.linked;
+  const twoPlanes = builder.second !== undefined;
+  const usable = builder.status.valid && builder.limit === undefined;
+  // While the section is built on the model the solid is shown whole, without its plate: their switches return after «Готово».
+  const viewing = builder.active && !builder.picking;
+  const plateAvailable = builder.active && !twoPlanes && !linked && chosen !== 'none' && chosen !== 'shared-generatrix';
+  const plateOffered = viewing && plateAvailable;
+  const plateOn = plateAvailable && keys.plate !== undefined && choices[keys.plate.toggle];
   return section(
     `${kind}-section`,
     'Переріз',
     [
-      {
-        type: 'choice',
-        key: keys.choice,
-        label: 'Тип перерізу',
-        options: (['none', ...(SECTIONS_BY_SHAPE[kind] ?? [])] as SectionChoice[]).map((value) => ({
-          value,
-          label: value === 'through-line' && pyramid ? 'Через ребро основи' : sectionNames[value],
-        })),
-      },
-      ...planes,
+      { type: 'plane-builder', key: `${kind}-plane-builder`, panel: builder },
+      ...(viewing
+        ? [
+            {
+              type: 'toggle' as const,
+              key: keys.separated,
+              label: 'Розсунути частини',
+              ...(usable ? {} : { disabled: true }),
+            },
+          ]
+        : []),
+      ...(plateOffered ? plateFieldsOf(kind, keys, choices, context, chosen) : []),
     ],
     {
-      help: help === undefined ? undefined : twoPlanes ? { ...help, text: `${help.text}\n\n${BOX_SECOND_CUT_HELP}` } : help,
+      help:
+        kind === 'cone'
+          ? plateOn
+            ? withPlateHelp(CONE_BUILDER_HELP, chosen === 'oblique-apex')
+            : CONE_BUILDER_HELP
+          : plateOn
+            ? withPlateHelp(CYLINDER_BUILDER_HELP, false, CYLINDER_PLATE_HELP)
+            : CYLINDER_BUILDER_HELP,
       status: {
-        text:
-          chosen === 'none'
-            ? 'немає'
-            : twoPlanes
-              ? 'два перерізи'
-              : chosen === 'longitudinal' && trace.kind === 'diagonal' && through
-                ? 'діагональний'
-                : sectionNames[chosen].toLowerCase(),
-        highlighted: chosen !== 'none',
+        text: !builder.active
+          ? 'немає'
+          : !builder.status.valid
+            ? 'без перерізу'
+            : builder.linked !== undefined && 'editing' in builder.linked
+              ? builder.linked.third
+                ? 'три перерізи'
+                : 'два перерізи'
+              : twoPlanes
+                ? 'два перерізи'
+                : plateOn
+                  ? 'з пластиною'
+                  : 'один переріз',
+        highlighted: builder.active,
       },
+      ownScreen: true,
     },
   );
+}
+
+function planeSection(kind: 'cylinder' | 'cone', choices: ParameterChoices, context: PanelContext): ParameterSection {
+  return cylinderBuilderSection(choices, context, kind);
+}
+
+const PLANE_BUILDER_HELP: Help = {
+  label: 'Як будується переріз?',
+  text:
+    'Після «Додати переріз» площина стоїть посередині тіла, паралельно основі: це лише початкове положення, не умова. ' +
+    'Оберіть на моделі чи у списку вершину, точку, ребро, діагональ чи допоміжний відрізок або грань і додайте умову: площина проходить через ' +
+    'точку, містить відрізок, паралельна чи перпендикулярна до нього, паралельна, перпендикулярна чи під кутом до грані. ' +
+    'Допоміжні побудови — точка на ребрі, а в піраміди ще медіана, висота грані, бісектриса, середня лінія трикутної грані й ' +
+    'висота піраміди з основою H — самі умов не додають: їх точки й відрізки стають елементами для умов. ' +
+    'Умови діють разом, у будь-якому порядку; кожну можна змінити чи видалити. Поки площина не визначена, її можна обертати й ' +
+    'зсувати маркерами на моделі або числами — лише так, як дозволяють умови. Кут до основи, напрям нахилу й положення ' +
+    '(відсоток відстані між крайніми вершинами вздовж нормалі площини) — ті самі, що в експорті. Межі 10–90 % і перевірки ' +
+    'з’єднань діють за масштабом друку. Частини експортуються окремими об’єктами в одному масштабі.',
+};
+
+const BOX_PLATE_HELP =
+  'Січна пластина — окрема пласка деталь, що показує переріз. Із фігури вирізається шар завтовшки з пластину, посередині ' +
+  'якого лежить площина перерізу; товщина вимірюється перпендикулярно до площини. Частини не зсуваються й не масштабуються, ' +
+  'тож складена модель — це та сама фігура, а пластина виступає за її поверхню на заданий виступ. Контур пластини — ' +
+  'многокутник перерізу, розширений на виступ, із заокругленими кутами; він охоплює весь вирізаний шар, тож у похилому ' +
+  'перерізі враховано обидві грані пластини й вершини між ними. Дуже гострий кут контуру зрізано, щоб не утворювався довгий ' +
+  'шип; знизу пластина обрізається по рівню основи фігури.\n\n' +
+  'З двома паралельними перерізами пластина стоїть на кожному з них, з тією самою товщиною й виступом; середня частина ' +
+  'лежить між пластинами. Товщина обмежена так, щоб кожна частина лишалася придатною до друку. Пластини друкуються разом із ' +
+  'частинами окремими об’єктами.';
+
+/**
+ * The section group of a solid with the builder, a polyhedron's: the builder, its parts apart, the section plate on each plane,
+ * and the connectors' group after it. Before a section is added the group offers only that; a builder whose conditions give no
+ * section leaves the solid whole, which cannot be downloaded as parts.
+ */
+function builderSection(kind: BoxSolid, choices: ParameterChoices, context: PanelContext): ParameterSection {
+  const keys = sectionKeys[kind];
+  const builder = context.planeBuilder;
+  if (keys === undefined) throw new Error(`No section fields for ${kind}.`);
+  if (builder === undefined)
+    return section(`${kind}-section`, 'Переріз', [], { status: { text: 'немає', highlighted: false }, ownScreen: true });
+  const chosen = choices[keys.choice];
+  const twoPlanes = builder.second !== undefined;
+  // While the section is built on the model the solid is shown whole, without its plates: their switches return after «Готово».
+  const viewing = builder.active && !builder.picking;
+  const plateAvailable = builder.active && chosen !== 'none';
+  const plateOn = plateAvailable && keys.plate !== undefined && choices[keys.plate.toggle];
+  return section(
+    `${kind}-section`,
+    'Переріз',
+    [
+      { type: 'plane-builder', key: `${kind}-plane-builder`, panel: builder },
+      ...(viewing
+        ? [
+            {
+              type: 'toggle' as const,
+              key: keys.separated,
+              label: 'Розсунути частини',
+              ...(builder.status.valid && builder.limit === undefined ? {} : { disabled: true }),
+            },
+          ]
+        : []),
+      ...(viewing && plateAvailable ? plateFieldsOf(kind, keys, choices, context, chosen, twoPlanes) : []),
+    ],
+    {
+      help: plateOn ? { ...PLANE_BUILDER_HELP, text: `${PLANE_BUILDER_HELP.text}\n\n${BOX_PLATE_HELP}` } : PLANE_BUILDER_HELP,
+      status: {
+        text: !builder.active
+          ? 'немає'
+          : !builder.status.valid
+            ? 'без перерізу'
+            : twoPlanes
+              ? plateOn
+                ? 'два перерізи з пластинами'
+                : 'два перерізи'
+              : plateOn
+                ? 'з пластиною'
+                : 'один переріз',
+        highlighted: builder.active,
+      },
+      ownScreen: true,
+    },
+  );
+}
+
+function boxPlaneSection(kind: BoxSolid, choices: ParameterChoices, context: PanelContext): ParameterSection {
+  return builderSection(kind, choices, context);
 }
 
 /** A cube's or parallelepiped's section and connector groups. */
@@ -3448,10 +2114,8 @@ export function sectionNumberFields(target: ParameterSection): NumericField[] {
       ? [field]
       : field.type === 'tilt' || field.type === 'trapezoid'
         ? field.fields
-        : field.type === 'through-point'
-          ? field.point.fields
-          : field.type === 'disclosure'
-            ? field.fields.filter((inner): inner is NumericField => inner.type === 'number')
-            : [],
+        : field.type === 'disclosure'
+          ? field.fields.filter((inner): inner is NumericField => inner.type === 'number')
+          : [],
   );
 }

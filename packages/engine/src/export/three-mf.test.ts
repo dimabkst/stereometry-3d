@@ -1,4 +1,4 @@
-import { defaultModelSpecs } from '@diploma-3d/schema';
+import { defaultModelSpecs } from '@stereometry-3d/schema';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { GeometryError } from '../errors.ts';
 import { loadGeometryKernel } from '../kernel.ts';

@@ -1,4 +1,4 @@
-import { INCLINATION_LIMITS, maxTiltDisplacement, ROUND_OFFSET_LIMITS, TILT_OFFSET_LIMITS } from '@diploma-3d/schema';
+import { INCLINATION_LIMITS, maxTiltDisplacement, ROUND_OFFSET_LIMITS, TILT_OFFSET_LIMITS } from '@stereometry-3d/schema';
 import type { ParameterKey } from './parameters.ts';
 
 /** The solids whose upper base or apex can be displaced horizontally. */
@@ -24,7 +24,7 @@ export const initialTiltModes = (): TiltModes => ({
 /** Fields that are validated on their own, unlike an inclination, which is checked together with the solid. */
 type IndependentKey = Exclude<ParameterKey, InclinationKey>;
 
-export type TiltKeys = {
+type TiltKeys = {
   readonly height: IndependentKey;
   /** [X, Y] for polygonal bases, [d] for circular ones, whose displacement keeps the canonical direction +X. */
   readonly offsets: readonly [IndependentKey] | readonly [IndependentKey, IndependentKey];
@@ -39,7 +39,7 @@ export type InclinationKey =
   | 'cylinderInclinationDeg'
   | 'coneInclinationDeg';
 
-export type DirectionKey = 'parallelepipedDirectionDeg' | 'prismDirectionDeg' | 'pyramidDirectionDeg';
+type DirectionKey = 'parallelepipedDirectionDeg' | 'prismDirectionDeg' | 'pyramidDirectionDeg';
 
 export const tiltKeys: Readonly<Record<TiltSolid, TiltKeys>> = {
   parallelepiped: {

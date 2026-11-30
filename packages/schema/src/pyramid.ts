@@ -1,13 +1,13 @@
 import { z } from 'zod';
 import { pyramidApexFields } from './apex.ts';
-import { trapezoidFields, twoSidesAndAngleFields } from './base.ts';
+import { BASE_TYPES, rectangleBaseFields, rhombusBaseFields, trapezoidFields, twoSidesAndAngleFields } from './base.ts';
 import { ratioSchema } from './ratio.ts';
 
 export const PYRAMID_BASE_SIDES = [3, 4, 5, 6, 8] as const;
 
 export type PyramidBaseSides = (typeof PYRAMID_BASE_SIDES)[number];
 
-export const PYRAMID_BASE_TYPES = ['regular', 'triangle', 'parallelogram', 'trapezoid'] as const;
+export const PYRAMID_BASE_TYPES = BASE_TYPES;
 
 export type PyramidBaseType = (typeof PYRAMID_BASE_TYPES)[number];
 
@@ -31,6 +31,18 @@ export const trianglePyramidShapeSchema = z.strictObject({
   ...twoSidesAndAngleFields,
 });
 
+export const rectanglePyramidShapeSchema = z.strictObject({
+  ...pyramidFields,
+  baseType: z.literal('rectangle'),
+  ...rectangleBaseFields,
+});
+
+export const rhombusPyramidShapeSchema = z.strictObject({
+  ...pyramidFields,
+  baseType: z.literal('rhombus'),
+  ...rhombusBaseFields,
+});
+
 export const parallelogramPyramidShapeSchema = z.strictObject({
   ...pyramidFields,
   baseType: z.literal('parallelogram'),
@@ -47,6 +59,8 @@ export const trapezoidPyramidShapeSchema = z.strictObject({
 export const pyramidShapeSchema = z.discriminatedUnion('baseType', [
   regularPyramidShapeSchema,
   trianglePyramidShapeSchema,
+  rectanglePyramidShapeSchema,
+  rhombusPyramidShapeSchema,
   parallelogramPyramidShapeSchema,
   trapezoidPyramidShapeSchema,
 ]);

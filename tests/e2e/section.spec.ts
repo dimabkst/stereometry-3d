@@ -4,6 +4,7 @@ import { readThreeMf } from '../../packages/engine/src/export/three-mf.test-help
 import { findMeshDefects, type MeshMeasurements, measureMesh } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  cylinderCut,
   dimensionsLine,
   downloadButton,
   downloadThreeMf,
@@ -13,17 +14,17 @@ import {
   modelViewer,
   openAllSections,
   openSection,
-  parameterSection,
   previewViewport,
+  resetButton,
+  sectionStatus,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
-const sectionType = (page: Page) => page.getByLabel('Тип перерізу', { exact: true });
-const position = (page: Page) => page.getByLabel('Від нижньої основи', { exact: true });
+const position = (page: Page) => shown(page, page.getByLabel('Від нижньої основи', { exact: true }));
 const positionSlider = (page: Page) => page.getByRole('slider', { name: 'Від нижньої основи: повзунок', exact: true });
-const separation = (page: Page) => page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
-const resetShape = (page: Page) => page.getByRole('button', { name: 'Скинути параметри фігури', exact: true });
+const separation = (page: Page) => shown(page, page.getByRole('checkbox', { name: 'Розсунути частини', exact: true }));
 
 /** Waits until the parts of the section are generated and shown, with the assembled size under the preview. */
 async function expectPartsPreview(page: Page, size: string): Promise<void> {
@@ -71,20 +72,18 @@ test('cylinder: a section parallel to the bases is previewed in two parts and ex
   await shapeSelect(page).selectOption({ label: 'Циліндр' });
   await expectPreviewOf(page, 'Циліндр · 80 × 80 × 80 мм');
 
-  // Collapsed, with "немає" in its summary.
-  const group = parameterSection(page, 'Переріз');
-  await expect(group).not.toHaveAttribute('open', '');
-  await expect(group.locator('summary')).toContainText('немає');
-  await openSection(page, 'Переріз');
-  await expect(position(page)).toHaveCount(0);
-  await sectionType(page).selectOption({ label: 'Паралельно основам' });
+  // Its entry says "немає" until a section is added, which opens the section's own screen.
+  await expect(sectionStatus(page)).toContainText('немає');
+  await expect(await position(page)).toHaveCount(0);
+  await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
-  await expect(group.locator('summary')).toContainText('паралельно основам');
-  await expect(position(page)).toHaveValue('50');
-  await expect(positionSlider(page)).toHaveAttribute('min', '10');
-  await expect(positionSlider(page)).toHaveAttribute('max', '90');
+  await expect(sectionStatus(page)).toContainText('один переріз');
+  await expect(await position(page)).toHaveValue('50');
+  // The builder's field runs over the whole height; the 10–90 % print limits are checked beside it.
+  await expect(positionSlider(page)).toHaveAttribute('min', '0');
+  await expect(positionSlider(page)).toHaveAttribute('max', '100');
   await expect(positionSlider(page)).toHaveAttribute('step', 'any');
-  await expect(separation(page)).toBeChecked();
+  await expect(await separation(page)).toBeChecked();
   await expect(downloadButton(page)).toHaveCount(0);
   // The assembled cylinder keeps its size: h/r = 2, so r = 40 mm and h = 80 mm.
   await expectPartsPreview(page, '80 × 80 × 80 мм');
@@ -97,15 +96,15 @@ test('cylinder: a section parallel to the bases is previewed in two parts and ex
     [80, 80, 40],
     [80, 80, 40],
   ]);
-  await separation(page).uncheck();
+  await (await separation(page)).uncheck();
   await expectPartsPreview(page, '80 × 80 × 80 мм');
   expect(Math.abs(apart - (await viewerHeightMm(page)) - 12)).toBeLessThan(0.05);
   expect((await downloadParts(page)).bytes).toEqual(apartBytes);
-  await separation(page).check();
+  await (await separation(page)).check();
   await expectPartsPreview(page, '80 × 80 × 80 мм');
 
   // A typed value between the steps is kept: 12,5 % of 80 mm is 10 mm.
-  await position(page).fill('12,5');
+  await (await position(page)).fill('12,5');
   await expect(positionSlider(page)).toHaveAttribute('aria-valuetext', '12,5');
   await expect(partsButton(page)).toBeEnabled({ timeout: 30_000 });
   expectLayout((await downloadParts(page)).parts, [
@@ -113,19 +112,18 @@ test('cylinder: a section parallel to the bases is previewed in two parts and ex
     [80, 80, 70],
   ]);
   await positionSlider(page).press('ArrowUp');
-  await expect(position(page)).toHaveValue('15');
+  await expect(await position(page)).toHaveValue('15');
 
-  // Outside 10–90 %: explained, nothing is clamped, the last parts stay visible but cannot be downloaded.
+  // Outside 10–90 %: a print limit, said beside the builder, nothing clamped, nothing to download until it is corrected.
   for (const text of ['9', '90,5']) {
-    await position(page).fill(text);
-    await expect(page.getByText('Допустимі значення — від 10 % до 90 %.')).toBeVisible();
-    await expect(position(page)).toHaveValue(text);
-    await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
-    await expect(partsButton(page)).toBeDisabled();
+    await (await position(page)).fill(text);
+    await expect(page.locator('#cylinder-builder-limit')).toContainText('від 10 % до 90 %');
+    await expect(await position(page)).toHaveValue(text);
+    await expect(page.getByRole('button', { name: /^Завантажити (частини · )?3MF$/ })).toBeDisabled();
   }
 
   // The print size describes the assembled cylinder; both parts follow it.
-  await position(page).fill('50');
+  await (await position(page)).fill('50');
   await page.getByLabel('Найбільший габарит', { exact: true }).fill('120');
   await expectPartsPreview(page, '120 × 120 × 120 мм');
   expectLayout((await downloadParts(page)).parts, [
@@ -134,18 +132,18 @@ test('cylinder: a section parallel to the bases is previewed in two parts and ex
   ]);
 
   // The reset removes the section and restores its defaults; the print size stays.
-  await separation(page).uncheck();
-  await resetShape(page).click();
-  await expect(sectionType(page)).toHaveValue('none');
-  await expect(position(page)).toHaveCount(0);
+  await (await separation(page)).uncheck();
+  await (await resetButton(page)).click();
+  await expect(page.getByRole('button', { name: 'Додати переріз', exact: true })).toBeVisible();
+  await expect(await position(page)).toHaveCount(0);
   await expectPreviewOf(page, 'Циліндр · 120 × 120 × 120 мм');
   const whole = await downloadThreeMf(page);
   expect(whole.fileName).toBe('cylinder.3mf');
   expectSizesClose(whole.measurements.size, [120, 120, 120], 1e-3);
-  await sectionType(page).selectOption({ label: 'Паралельно основам' });
+  await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
-  await expect(position(page)).toHaveValue('50');
-  await expect(separation(page)).toBeChecked();
+  await expect(await position(page)).toHaveValue('50');
+  await expect(await separation(page)).toBeChecked();
 
   expect(errors).toEqual([]);
 });
@@ -160,17 +158,17 @@ test('oblique cylinder: the section stays parallel to the bases and moves with t
   const r = 80 / 3;
   await expectPreviewOf(page, 'Циліндр · 80 × 53,3 × 53,3 мм');
   await openSection(page, 'Переріз');
-  await sectionType(page).selectOption({ label: 'Паралельно основам' });
+  await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
 
   // At t the cut circle is centred t·d from the lower base's centre: the lower part spans 2r + t·d along X, the upper
   // part 2r + (1 − t)·d.
   for (const [key, t] of [
-    ['Home', 0.1],
-    ['End', 0.9],
+    ['10', 0.1],
+    ['90', 0.9],
   ] as const) {
-    await positionSlider(page).press(key);
-    await expect(position(page)).toHaveValue(String(t * 100));
+    await (await position(page)).fill(key);
+    await expect(await position(page)).toHaveValue(String(t * 100));
     await expectPartsPreview(page, '80 × 53,3 × 53,3 мм');
     expectLayout((await downloadParts(page)).parts, [
       [2 * r + t * r, 2 * r, 2 * r * t],

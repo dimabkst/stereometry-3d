@@ -4,18 +4,22 @@ import { readThreeMf } from '../../packages/engine/src/export/three-mf.test-help
 import { findMeshDefects, measureMesh } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  cylinderCut,
+  figureField,
   type ModelViewerElement,
   modelViewer,
   openAllSections,
   openSection,
   parameterSection,
   previewViewport,
+  sectionField,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
 const trialButton = (page: Page) => page.getByRole('button', { name: 'Завантажити пробне з’єднання', exact: true });
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 const SIZE = 'Розмір кріплення, мм';
 
 /** A cylinder 100 mm high and 60 mm wide, cut in half. */
@@ -23,10 +27,10 @@ async function chooseTallCylinder(page: Page): Promise<void> {
   await page.goto('/');
   await shapeSelect(page).selectOption({ label: 'Циліндр' });
   await openAllSections(page);
-  await entry(page, 'Найбільший габарит').fill('100');
-  await entry(page, 'Висота h').fill('3,333333');
+  await (await entry(page, 'Найбільший габарит')).fill('100');
+  await (await entry(page, 'Висота h')).fill('3,333333');
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно основам' });
+  await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
 }
 
@@ -40,14 +44,14 @@ test('the twist connector takes its size from the section, shows three controls 
 }) => {
   const errors = collectErrors(page);
   await chooseTallCylinder(page);
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Поворотне з’єднання' });
-  const group = parameterSection(page, 'Кріплення');
-  await expect(entry(page, 'Профіль')).toHaveCount(0);
-  await expect(entry(page, 'Кількість')).toHaveCount(0);
-  await expect(entry(page, SIZE)).toHaveValue('16');
-  await expect(entry(page, 'Збільшення гнізда Δ, мм')).toHaveValue('0,5');
-  await expect(entry(page, 'Осьовий зазор, мм')).toHaveValue('0,2');
-  await expect(group.getByText(/^Значення 0,5 мм дає зазор 0,25 мм з кожного боку\./)).toBeVisible();
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Поворотне з’єднання' });
+  const group = await shown(page, parameterSection(page, 'Кріплення'));
+  await expect(page.getByLabel('Профіль', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Кількість', { exact: true })).toHaveCount(0);
+  await expect(await entry(page, SIZE)).toHaveValue('16');
+  await expect(await entry(page, 'Збільшення гнізда Δ, мм')).toHaveValue('0,5');
+  await expect(await entry(page, 'Осьовий зазор, мм')).toHaveValue('0,2');
+  await expect(await shown(page, group.getByText(/^Значення 0,5 мм дає зазор 0,25 мм з кожного боку\./))).toBeVisible();
   await expectReady(page);
 
   const [model] = await Promise.all([page.waitForEvent('download'), partsButton(page).click()]);
@@ -63,9 +67,9 @@ test('the twist connector takes its size from the section, shows three controls 
   expect(upperHeight).toBeCloseTo(50, 3);
 
   // A larger size and other clearances are kept and name the trial file.
-  await entry(page, SIZE).fill('18,3');
-  await entry(page, 'Збільшення гнізда Δ, мм').fill('0,45');
-  await entry(page, 'Осьовий зазор, мм').fill('0,25');
+  await (await entry(page, SIZE)).fill('18,3');
+  await (await entry(page, 'Збільшення гнізда Δ, мм')).fill('0,45');
+  await (await entry(page, 'Осьовий зазор, мм')).fill('0,25');
   await expectReady(page);
   await expect(trialButton(page)).toBeEnabled();
   const [trial] = await Promise.all([page.waitForEvent('download'), trialButton(page).click()]);
@@ -91,7 +95,7 @@ test('switching to it keeps the view, and the separated upper part comes back wh
       return { theta, phi };
     });
   const before = await orbit();
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Поворотне з’єднання' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Поворотне з’єднання' });
   await expectReady(page);
   const after = await orbit();
   expect(after.theta).toBeCloseTo(before.theta, 6);
@@ -99,7 +103,7 @@ test('switching to it keeps the view, and the separated upper part comes back wh
   const heightOf = () =>
     modelViewer(page).evaluate((element) => (element as unknown as ModelViewerElement).getDimensions().y * 1000);
   const apart = await heightOf();
-  await parameterSection(page, 'Переріз').getByLabel('Розсунути частини').uncheck();
+  await (await sectionField(page, 'Розсунути частини')).uncheck();
   await expect.poll(heightOf, { timeout: 30_000 }).toBeLessThan(apart);
   expect(await heightOf()).toBeLessThan(102);
   expect(errors).toEqual([]);
@@ -108,16 +112,16 @@ test('switching to it keeps the view, and the separated upper part comes back wh
 test('a part too thin keeps the cut visible, explains it and offers no connector', async ({ page }) => {
   const errors = collectErrors(page);
   await chooseTallCylinder(page);
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Поворотне з’єднання' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Поворотне з’єднання' });
   await expectReady(page);
-  await entry(page, 'Найбільший габарит').fill('40');
-  await entry(page, 'Від нижньої основи').fill('90');
-  const group = parameterSection(page, 'Кріплення');
-  await expect(group.getByRole('alert')).toContainText('Поворотне з’єднання не вміщується');
+  await (await entry(page, 'Найбільший габарит')).fill('40');
+  await (await entry(page, 'Від нижньої основи')).fill('90');
+  const group = await shown(page, parameterSection(page, 'Кріплення'));
+  await expect(await shown(page, group.getByRole('alert'))).toContainText('Поворотне з’єднання не вміщується');
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
   await expect(partsButton(page)).toBeDisabled();
   await group.getByRole('button', { name: 'Обрати «Без кріплення»', exact: true }).click();
-  await expect(entry(page, 'Тип кріплення')).toHaveValue('none');
+  await expect(await figureField(page, 'Тип кріплення')).toHaveValue('none');
   await expectReady(page);
   expect(errors).toEqual([]);
 });
@@ -125,12 +129,14 @@ test('a part too thin keeps the cut visible, explains it and offers no connector
 test('other cuts list it as unavailable, with the reason, and leave the other connectors usable', async ({ page }) => {
   const errors = collectErrors(page);
   await chooseTallCylinder(page);
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Вертикальний' });
+  await cylinderCut(page, 'Вертикальний');
   await openAllSections(page);
-  const option = entry(page, 'Тип кріплення').locator('option', { hasText: 'Поворотне з’єднання' });
+  const option = (await figureField(page, 'Тип кріплення')).locator('option', { hasText: 'Поворотне з’єднання' });
   await expect(option).toBeDisabled();
-  await expect(parameterSection(page, 'Кріплення').getByText('Поворотне з’єднання поки доступне лише')).toBeVisible();
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Виступ і отвір' });
+  await expect(
+    (await shown(page, parameterSection(page, 'Кріплення'))).getByText('Поворотне з’єднання поки доступне лише'),
+  ).toBeVisible();
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Виступ і отвір' });
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
   expect(errors).toEqual([]);
 });

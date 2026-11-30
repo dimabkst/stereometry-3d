@@ -12,6 +12,7 @@ import {
   previewPlace,
   previewViewport,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 type Field =
@@ -27,8 +28,8 @@ type Field =
   | 'Зміщення сторони CD';
 type Vec2 = readonly [number, number];
 
-const entry = (page: Page, field: Field) => page.getByLabel(field, { exact: true });
-const slider = (page: Page, field: Field) => page.getByRole('slider', { name: `${field}: повзунок`, exact: true });
+const entry = (page: Page, field: Field) => shown(page, page.getByLabel(field, { exact: true }));
+const slider = (page: Page, field: Field) => shown(page, page.getByRole('slider', { name: `${field}: повзунок`, exact: true }));
 const stepButton = (page: Page, field: Field, action: 'зменшити' | 'збільшити') =>
   page.getByRole('button', { name: `${field}: ${action}`, exact: true });
 const baseType = (page: Page) => page.getByLabel('Тип основи', { exact: true });
@@ -134,53 +135,53 @@ test('pyramid: the apex moves within and beyond the square base, and returns abo
   await expect(apexStatus(page)).toHaveText(/^Вершина\s*над центром\s*$/);
   await openSection(page, 'Вершина');
   await page.getByRole('button', { name: 'Як задано вершину?' }).click();
-  await expect(page.getByText('Зміщення вершини S відлічується від центра мас основи')).toBeVisible();
-  await expect(entry(page, 'Зміщення X')).toHaveValue('0');
+  await expect(page.getByText('Зміщення вершини S відлічується від центра мас основи').first()).toBeVisible();
+  await expect(await entry(page, 'Зміщення X')).toHaveValue('0');
   await expect(resetApex(page)).toBeDisabled();
 
   // The reference: the apex above the corner (−a/2, −a/2) of the square with h = a. The box stays 1 × 1 × 1, so
   // a = h = 80 mm; the lateral edges are 80, 80√2, 80√3 and 80√2 mm.
-  await entry(page, 'Зміщення X').fill('-0,5');
-  await entry(page, 'Зміщення Y').fill('-0,5');
+  await (await entry(page, 'Зміщення X')).fill('-0,5');
+  await (await entry(page, 'Зміщення Y')).fill('-0,5');
   await expect(apexStatus(page)).toHaveText(/^Вершина\s*зміщена\s*$/);
   const corner = geometry(bases.square(), 1, -0.5, -0.5);
   await expectPreviewOf(page, 'Піраміда · 80 × 80 × 80 мм');
   await expectDownloadedPyramid(page, 'pyramid-4-sided.3mf', corner);
 
   // Outside the base: the apex at (a, 0) widens the box to 1,5a, so a = h = 160/3 mm.
-  await entry(page, 'Зміщення X').fill('1');
-  await entry(page, 'Зміщення Y').fill('0');
+  await (await entry(page, 'Зміщення X')).fill('1');
+  await (await entry(page, 'Зміщення Y')).fill('0');
   await expectPreviewOf(page, summary(geometry(bases.square(), 1, 1, 0)));
 
   // Negative and typed values with the quarter steps. The limits are ±4, but at h = a the lean reaches 15° at
   // a / tan 15° ≈ 3,732a, where the slider ends.
-  const x = entry(page, 'Зміщення X');
+  const x = await entry(page, 'Зміщення X');
   await x.fill('-0,1');
   await stepButton(page, 'Зміщення X', 'зменшити').click();
   await expect(x).toHaveValue('-0,25');
   await x.fill('-0,1');
   await stepButton(page, 'Зміщення X', 'збільшити').click();
   await expect(x).toHaveValue('0');
-  await expect(slider(page, 'Зміщення X')).toHaveAttribute('max', '3.732');
-  await slider(page, 'Зміщення X').press('End');
+  await expect(await slider(page, 'Зміщення X')).toHaveAttribute('max', '3.732');
+  await (await slider(page, 'Зміщення X')).press('End');
   await expect(x).toHaveValue('3,732');
   await expect(stepButton(page, 'Зміщення X', 'збільшити')).toBeDisabled();
   // At h = 2a the apex may lie as far as (2,35a, −3,05a): about 3,85a from the centroid.
-  await entry(page, 'Висота').fill('2');
+  await (await entry(page, 'Висота')).fill('2');
   await x.fill('2.35');
   await x.blur();
   await expect(x).toHaveValue('2.35');
-  await entry(page, 'Зміщення Y').fill('-3,05');
+  await (await entry(page, 'Зміщення Y')).fill('-3,05');
   const far = geometry(bases.square(), 2, 2.35, -3.05);
   await expectPreviewOf(page, summary(far));
   await expectDownloadedPyramid(page, 'pyramid-4-sided.3mf', far);
 
   // Back above the centre: only the apex changes.
-  await entry(page, 'Висота').fill('1,5');
+  await (await entry(page, 'Висота')).fill('1,5');
   await resetApex(page).click();
   await expect(x).toHaveValue('0');
-  await expect(entry(page, 'Зміщення Y')).toHaveValue('0');
-  await expect(entry(page, 'Висота')).toHaveValue('1,5');
+  await expect(await entry(page, 'Зміщення Y')).toHaveValue('0');
+  await expect(await entry(page, 'Висота')).toHaveValue('1,5');
   await expect(apexStatus(page)).toHaveText(/^Вершина\s*над центром\s*$/);
   await expect(resetApex(page)).toBeDisabled();
   await expectPreviewOf(page, summary(geometry(bases.square(), 1.5)));
@@ -193,35 +194,42 @@ test('pyramid: triangle, parallelogram and trapezoid bases with their own fields
   await page.goto('/');
   await shapeSelect(page).selectOption({ label: 'Піраміда' });
   await openAllSections(page);
-  await expect(baseType(page).locator('option')).toHaveText(['Правильний багатокутник', 'Трикутник', 'Паралелограм', 'Трапеція']);
-  await entry(page, 'Висота').fill('1');
+  await expect(baseType(page).locator('option')).toHaveText([
+    'Правильний багатокутник',
+    'Трикутник',
+    'Прямокутник',
+    'Ромб',
+    'Паралелограм',
+    'Трапеція',
+  ]);
+  await (await entry(page, 'Висота')).fill('1');
   await openSection(page, 'Вершина');
-  await entry(page, 'Зміщення X').fill('0,25');
+  await (await entry(page, 'Зміщення X')).fill('0,25');
 
   // The right triangle a = 4, b = 3 (in units of a/4); the apex keeps its offset.
   await baseType(page).selectOption({ label: 'Трикутник' });
   await expect(page.getByLabel('Багатокутник', { exact: true })).toHaveCount(0);
-  await entry(page, 'Сторона AC').fill('0,75');
-  await entry(page, 'Кут BAC').fill('90');
+  await (await entry(page, 'Сторона AC')).fill('0,75');
+  await (await entry(page, 'Кут BAC')).fill('90');
   const triangle = geometry(bases.triangle(0.75, 90), 1, 0.25, 0);
   await expectPreviewOf(page, summary(triangle));
   await expectDownloadedPyramid(page, 'pyramid-triangle.3mf', triangle);
 
   // The parallelogram with b = 2a and α = 120°, with an off-step angle.
   await baseType(page).selectOption({ label: 'Паралелограм' });
-  await expect(entry(page, 'Сторона AD')).toHaveValue('1');
-  await entry(page, 'Сторона AD').fill('2');
-  await entry(page, 'Кут BAD').fill('117,5');
+  await expect(await entry(page, 'Сторона AD')).toHaveValue('1');
+  await (await entry(page, 'Сторона AD')).fill('2');
+  await (await entry(page, 'Кут BAD')).fill('117,5');
   const parallelogram = geometry(bases.parallelogram(2, 117.5), 1, 0.25, 0);
   await expectPreviewOf(page, summary(parallelogram));
   await expectDownloadedPyramid(page, 'pyramid-parallelogram.3mf', parallelogram);
 
   // The right trapezoid of the prism reference, aligned with the existing action, and the apex across the base.
   await baseType(page).selectOption({ label: 'Трапеція' });
-  await entry(page, 'Відстань між AB і CD').fill('0,375');
+  await (await entry(page, 'Відстань між AB і CD')).fill('0,375');
   await page.getByRole('button', { name: 'Вирівняти зліва', exact: true }).click();
-  await expect(entry(page, 'Зміщення сторони CD')).toHaveValue('-0,25');
-  await entry(page, 'Зміщення Y').fill('-0,75');
+  await expect(await entry(page, 'Зміщення сторони CD')).toHaveValue('-0,25');
+  await (await entry(page, 'Зміщення Y')).fill('-0,75');
   const trapezoid = geometry(bases.trapezoid(0.5, 0.375, -0.25), 1, 0.25, -0.75);
   await expectPreviewOf(page, summary(trapezoid));
   await expectDownloadedPyramid(page, 'pyramid-trapezoid.3mf', trapezoid);
@@ -233,9 +241,9 @@ test('pyramid: switching bases keeps the height and apex and validates only the 
   await page.goto('/');
   await shapeSelect(page).selectOption({ label: 'Піраміда' });
   await openAllSections(page);
-  await entry(page, 'Висота').fill('0,75');
+  await (await entry(page, 'Висота')).fill('0,75');
   await openSection(page, 'Вершина');
-  await entry(page, 'Зміщення Y').fill('1,5');
+  await (await entry(page, 'Зміщення Y')).fill('1,5');
   await expectPreviewOf(page, summary(geometry(bases.square(), 0.75, 0, 1.5)));
 
   // Switch and read the download button in the same task: the square pyramid must not be offered for the triangle.
@@ -247,28 +255,28 @@ test('pyramid: switching bases keeps the height and apex and validates only the 
     return button?.disabled;
   });
   expect(disabledRightAfterSwitch).toBe(true);
-  await expect(entry(page, 'Висота')).toHaveValue('0,75');
-  await expect(entry(page, 'Зміщення Y')).toHaveValue('1,5');
+  await expect(await entry(page, 'Висота')).toHaveValue('0,75');
+  await expect(await entry(page, 'Зміщення Y')).toHaveValue('1,5');
   await expectPreviewOf(page, summary(geometry(bases.triangle(1, 60), 0.75, 0, 1.5)));
 
   // An invalid parallelogram angle blocks only the parallelogram.
   await baseType(page).selectOption({ label: 'Паралелограм' });
-  await entry(page, 'Кут BAD').fill('170');
-  await expect(page.getByText('Допустимі значення — від 15° до 165°.')).toBeVisible();
+  await (await entry(page, 'Кут BAD')).fill('170');
+  await expect(page.getByText('Допустимі значення — від 15° до 165°.').first()).toBeVisible();
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
   await expect(downloadButton(page)).toBeDisabled();
   await baseType(page).selectOption({ label: 'Трикутник' });
-  await expect(entry(page, 'Кут BAC')).toHaveValue('60');
+  await expect(await entry(page, 'Кут BAC')).toHaveValue('60');
   await expect(downloadButton(page)).toBeEnabled({ timeout: 30_000 });
   expect((await downloadThreeMf(page)).fileName).toBe('pyramid-triangle.3mf');
 
   // An invalid apex blocks every base until it is reset.
-  await entry(page, 'Зміщення X').fill('-');
-  await expect(page.getByText('Введіть число, наприклад -0,5.')).toBeVisible();
+  await (await entry(page, 'Зміщення X')).fill('-');
+  await expect(page.getByText('Введіть число, наприклад -0,5.').first()).toBeVisible();
   await expect(downloadButton(page)).toBeDisabled();
   await expect(apexStatus(page)).toHaveText(/^Вершина\s*помилка\s*$/);
   await resetApex(page).click();
-  await expect(entry(page, 'Зміщення Y')).toHaveValue('0');
+  await expect(await entry(page, 'Зміщення Y')).toHaveValue('0');
   await baseType(page).selectOption({ label: 'Правильний багатокутник' });
   const latest = geometry(bases.square(), 0.75);
   await expectPreviewOf(page, summary(latest));
@@ -298,9 +306,9 @@ for (const [layout, width] of [
       ['-2,35', '3,05', '4'],
       ['0,1', '-0,2', '2'],
     ] as const) {
-      await entry(page, 'Зміщення X').fill(x);
-      await entry(page, 'Зміщення Y').fill(y);
-      await entry(page, 'Висота').fill(h);
+      await (await entry(page, 'Зміщення X')).fill(x);
+      await (await entry(page, 'Зміщення Y')).fill(y);
+      await (await entry(page, 'Висота')).fill(h);
       const [qx, qy, h0] = [x, y, h].map((text) => Number(text.replace(',', '.'))) as [number, number, number];
       await expectPreviewOf(page, summary(geometry(bases.trapezoid(0.5, 0.5, 0), h0, qx, qy)));
       const current = await previewPlace(page);

@@ -1,4 +1,4 @@
-import type { ConeShape, CylinderShape, ModelSpecInput, Section } from '@diploma-3d/schema';
+import type { ConeShape, CylinderShape, ModelSpecInput, Section } from '@stereometry-3d/schema';
 import type { Manifold, Mat4 } from 'manifold-3d';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts } from './artifacts.ts';

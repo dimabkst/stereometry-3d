@@ -7,6 +7,7 @@ import {
   type PlateSection,
   type SectionFrame,
 } from './connectors/frame.ts';
+import { GeometryError } from './errors.ts';
 import type { GeometryKernel } from './kernel.ts';
 import type { Vec3 } from './mesh.ts';
 import type { Track } from './scope.ts';
@@ -19,7 +20,21 @@ import { circularSegments } from './shapes/round.ts';
  */
 export const PLATE_CORNER_RADIUS_MM = 2;
 
-/** A section plate as built and recorded: a rounded rectangle in the cut's middle frame, T/2 to either side of it. */
+/**
+ * A corner of the plate's outline less its corner radius, in the frame's local (x, y) = (v, u): the centre of the corner's arc,
+ * and the directions of the edges' outward normals it turns between, lo ≤ hi.
+ */
+export interface PlateCorner {
+  readonly x: number;
+  readonly y: number;
+  readonly lo: number;
+  readonly hi: number;
+}
+
+/**
+ * A section plate as built and recorded, T/2 to either side of the cut's middle frame: a rounded rectangle, or for a solid with
+ * named vertices the section polygon's rounded outline.
+ */
 export interface SectionPlateGeometry {
   readonly thickness: number;
   readonly margin: number;
@@ -31,6 +46,11 @@ export interface SectionPlateGeometry {
    * The plate is this outline, extruded, before the standing plane cuts it.
    */
   readonly outline: { readonly u: FrameExtent; readonly v: FrameExtent };
+  /**
+   * For a polygon plate, its outline as `polygonCorners` makes it, counter-clockwise; `outline` is then its extent. Absent for
+   * a rounded rectangle.
+   */
+  readonly corners?: readonly PlateCorner[];
   /** The height of the plane the uncut solid stands on; the plate never reaches below it. */
   readonly standingLevel: number;
   /**
@@ -53,12 +73,30 @@ type UnclippedPlate = Omit<SectionPlateGeometry, 'standingLevel' | 'clippedAtBas
 export function sectionPlateGeometry(section: PlateSection): SectionPlateGeometry {
   const { margin, slab, standingLevel } = section;
   const grown = ({ min, max }: FrameExtent): FrameExtent => ({ min: min - margin, max: max + margin });
+  const cornerRadius = Math.min(PLATE_CORNER_RADIUS_MM, margin);
+  const polygon =
+    section.type === 'box-plate' && section.slabPoints !== undefined
+      ? polygonCorners(section.slabPoints, section.frame, margin - cornerRadius)
+      : undefined;
   const unclipped: UnclippedPlate = {
     thickness: 2 * section.halfThickness,
     margin,
-    cornerRadius: Math.min(PLATE_CORNER_RADIUS_MM, margin),
+    cornerRadius,
     frame: section.frame,
-    outline: { u: grown(slab.u), v: grown(slab.v) },
+    outline:
+      polygon === undefined
+        ? { u: grown(slab.u), v: grown(slab.v) }
+        : {
+            u: {
+              min: Math.min(...polygon.map(({ y }) => y)) - cornerRadius,
+              max: Math.max(...polygon.map(({ y }) => y)) + cornerRadius,
+            },
+            v: {
+              min: Math.min(...polygon.map(({ x }) => x)) - cornerRadius,
+              max: Math.max(...polygon.map(({ x }) => x)) + cornerRadius,
+            },
+          },
+    ...(polygon === undefined ? {} : { corners: polygon }),
   };
   const corners = prismCorners(unclipped);
   const clippedAtBase = Math.min(...corners.map((corner) => corner[2])) < standingLevel - CONSTRAINT_ROUNDOFF_MM;
@@ -121,37 +159,114 @@ function overlap(a: Directions, b: Directions): boolean {
   });
 }
 
-/**
- * The outline less `radius` all round, counter-clockwise in local (x, y) = (v, u), each corner with the directions of the
- * edges' normals that meet there: the arcs keep their centres and lose the radius, at the outline's own angles, so that the
- * disc of that radius added back gives exactly the outline's own corners.
- */
-function erodedOutline(
-  { outline, cornerRadius }: UnclippedPlate,
-  radius: number,
-): { x: number; y: number; normals: Directions }[] {
+/** The corners' arc centres of a rounded rectangle, counter-clockwise from the one at (v max, u max). */
+function rectangleCorners({ outline, cornerRadius }: UnclippedPlate): PlateCorner[] {
   const centres: [number, number][] = [
     [outline.v.max - cornerRadius, outline.u.max - cornerRadius],
     [outline.v.min + cornerRadius, outline.u.max - cornerRadius],
     [outline.v.min + cornerRadius, outline.u.min + cornerRadius],
     [outline.v.max - cornerRadius, outline.u.min + cornerRadius],
   ];
+  return centres.map(([x, y], turn) => ({ x, y, lo: (turn * Math.PI) / 2, hi: ((turn + 1) * Math.PI) / 2 }));
+}
+
+const cornersOf = (plate: UnclippedPlate): readonly PlateCorner[] => plate.corners ?? rectangleCorners(plate);
+
+/** How many chords of a circle of this radius an arc between these directions takes, at the circle's own spacing. */
+const arcSteps = (radius: number, { lo, hi }: Directions) =>
+  Math.max(1, Math.ceil((circularSegments(radius) * (hi - lo)) / (2 * Math.PI) - ANGLE_STEPS_ROUNDOFF));
+
+// An arc's share of a full turn times a few hundred segments, recomputed from angles: far below one segment.
+const ANGLE_STEPS_ROUNDOFF = 1e-6;
+
+/**
+ * The outline less `radius` all round, counter-clockwise in local (x, y) = (v, u), each corner with the directions of the
+ * edges' normals that meet there: the arcs keep their centres and lose the radius, at the outline's own angles, so that the
+ * disc of that radius added back gives exactly the outline's own corners.
+ */
+function erodedOutline(plate: UnclippedPlate, radius: number): { x: number; y: number; normals: Directions }[] {
+  const { cornerRadius } = plate;
+  const corners = cornersOf(plate);
   const left = cornerRadius - radius;
-  if (left <= CONSTRAINT_ROUNDOFF_MM) {
-    return centres.map(([x, y], turn) => ({ x, y, normals: { lo: (turn * Math.PI) / 2, hi: ((turn + 1) * Math.PI) / 2 } }));
-  }
-  const quarter = circularSegments(cornerRadius) / 4;
-  const half = Math.PI / 4 / quarter;
-  return centres.flatMap(([x, y], turn) =>
-    Array.from({ length: quarter + 1 }, (_, step) => {
-      const angle = ((turn + step / quarter) * Math.PI) / 2;
+  if (left <= CONSTRAINT_ROUNDOFF_MM) return corners.map(({ x, y, lo, hi }) => ({ x, y, normals: { lo, hi } }));
+  return corners.flatMap(({ x, y, lo, hi }) => {
+    const steps = arcSteps(cornerRadius, { lo, hi });
+    const half = (hi - lo) / steps / 2;
+    return Array.from({ length: steps + 1 }, (_, step) => {
+      const angle = lo + ((hi - lo) * step) / steps;
       return {
         x: x + left * Math.cos(angle),
         y: y + left * Math.sin(angle),
-        normals: { lo: step === 0 ? angle : angle - half, hi: step === quarter ? angle : angle + half },
+        normals: { lo: step === 0 ? angle : angle - half, hi: step === steps ? angle : angle + half },
       };
-    }),
-  );
+    });
+  });
+}
+
+/**
+ * The polygon plate's corners: the convex hull of the slab's points within the plane, in local (x, y) = (v, u), grown by
+ * `grow`, the margin less the corner radius, so that the corner radius added back puts every edge the margin from the hull's.
+ * A corner grows along its bisector to where both edges' offset lines meet, (m − ρ)/cos(φ/2) for normals φ apart, which
+ * keeps the arc at least m from the hull's corner, as for a rectangle. Where that would reach farther than twice the grown
+ * distance, at a corner sharper than 60°, it is cut square to the bisector at the grown distance instead, still m from the
+ * hull, as the hull lies behind the corner's own bisector normal: a sharp section corner does not make a long spike.
+ */
+export function polygonCorners(points: readonly Vec3[], frame: SectionFrame, grow: number): PlateCorner[] {
+  const { origin, u, v } = frame;
+  const local = points.map((point): [number, number] => {
+    const d: Vec3 = [point[0] - origin[0], point[1] - origin[1], point[2] - origin[2]];
+    return [d[0] * v[0] + d[1] * v[1] + d[2] * v[2], d[0] * u[0] + d[1] * u[1] + d[2] * u[2]];
+  });
+  const hull = convexHull(local);
+  if (hull.length < 3) throw new GeometryError('The section has no area for a plate.');
+  const normalOf = (a: [number, number], b: [number, number]) => Math.atan2(-(b[0] - a[0]), b[1] - a[1]);
+  return hull.flatMap((point, index): PlateCorner[] => {
+    const previous = hull[(index + hull.length - 1) % hull.length] as [number, number];
+    const next = hull[(index + 1) % hull.length] as [number, number];
+    const lo = normalOf(previous, point);
+    const turn = normalOf(point, next) - lo;
+    const hi = lo + Math.atan2(Math.sin(turn), Math.cos(turn));
+    const bisector = (lo + hi) / 2;
+    const half = (hi - lo) / 2;
+    const at = (angle: number, distance: number) => ({
+      x: point[0] + distance * Math.cos(angle),
+      y: point[1] + distance * Math.sin(angle),
+    });
+    if (grow <= CONSTRAINT_ROUNDOFF_MM || Math.cos(half) >= 0.5) return [{ ...at(bisector, grow / Math.cos(half)), lo, hi }];
+    // Two lines at the same distance from the corner meet on the bisector of their normals: the square cut and each edge's
+    // offset line at grow / cos(φ/4), halfway between the corner's bisector and that edge's normal.
+    const quarter = half / 2;
+    return [
+      { ...at(bisector - quarter, grow / Math.cos(quarter)), lo, hi: bisector },
+      { ...at(bisector + quarter, grow / Math.cos(quarter)), lo: bisector, hi },
+    ];
+  });
+}
+
+// Twice a triangle's area, in square millimetres, below which three hull points count as one line: positions recomputed from
+// a frame some hundred millimetres across.
+const COLLINEAR_ROUNDOFF_MM2 = 1e-9;
+
+/** The convex hull of points in the plane, counter-clockwise, without collinear points; Andrew's monotone chain. */
+function convexHull(points: readonly [number, number][]): [number, number][] {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const turn = (o: [number, number], a: [number, number], b: [number, number]) =>
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const chain = (ordered: readonly [number, number][]) => {
+    const kept: [number, number][] = [];
+    for (const point of ordered) {
+      while (
+        kept.length >= 2 &&
+        turn(kept[kept.length - 2] as [number, number], kept[kept.length - 1] as [number, number], point) <=
+          COLLINEAR_ROUNDOFF_MM2
+      ) {
+        kept.pop();
+      }
+      kept.push(point);
+    }
+    return kept.slice(0, -1);
+  };
+  return [...chain(sorted), ...chain([...sorted].reverse())];
 }
 
 /**
@@ -261,22 +376,37 @@ function baseCornerRadiusOf(plate: UnclippedPlate, level: number): number {
 
 const MIN_BASE_CORNER_RADIUS_MM = 0.05;
 
-/** The outline counter-clockwise in the frame's local (x, y) = (v, u), each corner an inscribed quarter circle. */
-export function plateOutline({ outline, cornerRadius: radius }: SectionPlateGeometry): KernelVec2[] {
-  const quarter = circularSegments(radius) / 4;
-  const corners: [number, number, number][] = [
-    [outline.v.max - radius, outline.u.max - radius, 0],
-    [outline.v.min + radius, outline.u.max - radius, 1],
-    [outline.v.min + radius, outline.u.min + radius, 2],
-    [outline.v.max - radius, outline.u.min + radius, 3],
-  ];
-  return corners.flatMap(([x, y, turn]) =>
-    Array.from({ length: quarter + 1 }, (_, step): KernelVec2 => {
-      const angle = ((turn + step / quarter) * Math.PI) / 2;
+/**
+ * The outline counter-clockwise in the frame's local (x, y) = (v, u), each corner an inscribed arc: a rectangle's quarter
+ * circles, a polygon's arcs between its edges' normals.
+ */
+export function plateOutline(plate: SectionPlateGeometry): KernelVec2[] {
+  const { cornerRadius: radius } = plate;
+  if (plate.corners === undefined) {
+    const quarter = circularSegments(radius) / 4;
+    return rectangleCorners(plate).flatMap(({ x, y }, turn) =>
+      Array.from({ length: quarter + 1 }, (_, step): KernelVec2 => {
+        const angle = ((turn + step / quarter) * Math.PI) / 2;
+        return [x + radius * Math.cos(angle), y + radius * Math.sin(angle)];
+      }),
+    );
+  }
+  const points = plate.corners.flatMap(({ x, y, lo, hi }) => {
+    const steps = arcSteps(radius, { lo, hi });
+    return Array.from({ length: steps + 1 }, (_, step): KernelVec2 => {
+      const angle = lo + ((hi - lo) * step) / steps;
       return [x + radius * Math.cos(angle), y + radius * Math.sin(angle)];
-    }),
-  );
+    });
+  });
+  // Where two arcs meet without an edge between them, as at a square cut's corners, their ends coincide.
+  return points.filter((point, index) => {
+    const previous = points[(index + points.length - 1) % points.length] as KernelVec2;
+    return Math.hypot(point[0] - previous[0], point[1] - previous[1]) > DUPLICATE_POINT_MM;
+  });
 }
+
+// Far below a printed feature, far above the roundoff of positions some hundred millimetres across.
+const DUPLICATE_POINT_MM = 1e-6;
 
 /**
  * The plate as a solid in the model's millimetres, in the assembled position; tracked. Where it would reach below the standing

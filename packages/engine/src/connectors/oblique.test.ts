@@ -1,3 +1,4 @@
+import { WebIO } from '@gltf-transform/core';
 import type {
   Connector,
   CylinderShape,
@@ -5,9 +6,8 @@ import type {
   DowelConnector,
   PlugConnector,
   RoundConnector,
-} from '@diploma-3d/schema';
-import { DEFAULT_DOVETAIL, DIAMETRAL_CLEARANCE_LIMITS, modelSpecSchema } from '@diploma-3d/schema';
-import { WebIO } from '@gltf-transform/core';
+} from '@stereometry-3d/schema';
+import { DEFAULT_DOVETAIL, DIAMETRAL_CLEARANCE_LIMITS, modelSpecSchema } from '@stereometry-3d/schema';
 import type { Vec3 as KernelVec3, Manifold } from 'manifold-3d';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts, previewSeparation } from '../artifacts.ts';
@@ -403,29 +403,32 @@ describe('usable parts', () => {
     expect(() => build(cylinder(2), cutOf(), undefined)).not.toThrow();
   });
 
-  it('accepts only the application’s ranges in the specification, with defaults', () => {
+  // Since stage 7 any plane of a cylinder's section builder not parallel to its bases or its axis is an oblique one: its axis
+  // point anywhere on the axis's line, its angle up to 90°; the parts are checked by their geometry, see `obliqueSplitReach`.
+  it('accepts any finite axis point and an angle in (0°, 90°] in the specification, with defaults', () => {
     const section = (values: object) =>
       modelSpecSchema.safeParse({ shape: cylinder(2), scale, section: { type: 'oblique', ...values } });
     expect(section({}).data?.section).toEqual({ type: 'oblique', positionPercent: 50, inclinationDeg: 45, directionDeg: 0 });
     for (const valid of [
-      { inclinationDeg: 5 },
-      { inclinationDeg: 85 },
+      { inclinationDeg: 0.1 },
+      { inclinationDeg: 90 },
       { directionDeg: 0 },
       { directionDeg: 360 },
-      { positionPercent: 10 },
-      { positionPercent: 90 },
+      { positionPercent: -250 },
+      { positionPercent: 9.9 },
+      { positionPercent: 190 },
     ]) {
       expect(section(valid).success).toBe(true);
     }
     for (const invalid of [
-      { inclinationDeg: 4.9 },
-      { inclinationDeg: 85.1 },
+      { inclinationDeg: 0 },
+      { inclinationDeg: 90.1 },
       { inclinationDeg: Number.NaN },
       { inclinationDeg: Number.POSITIVE_INFINITY },
       { directionDeg: -1 },
       { directionDeg: 360.1 },
-      { positionPercent: 9.9 },
-      { positionPercent: 90.1 },
+      { positionPercent: Number.NaN },
+      { positionPercent: Number.POSITIVE_INFINITY },
       { offsetPercent: 0 },
     ]) {
       expect(section(invalid).success).toBe(false);

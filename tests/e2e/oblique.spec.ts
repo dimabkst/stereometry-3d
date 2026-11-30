@@ -9,13 +9,15 @@ import {
   openSection,
   parameterSection,
   previewViewport,
+  problemAction,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 type Field = 'Зміщення X' | 'Зміщення Y' | 'Висота AA₁' | 'Висота' | 'Сторона AD' | 'Кут BAD';
 
-const entry = (page: Page, field: Field) => page.getByLabel(field, { exact: true });
-const slider = (page: Page, field: Field) => page.getByRole('slider', { name: `${field}: повзунок`, exact: true });
+const entry = (page: Page, field: Field) => shown(page, page.getByLabel(field, { exact: true }));
+const slider = (page: Page, field: Field) => shown(page, page.getByRole('slider', { name: `${field}: повзунок`, exact: true }));
 const stepButton = (page: Page, field: Field, action: 'зменшити' | 'збільшити') =>
   page.getByRole('button', { name: `${field}: ${action}`, exact: true });
 const resetButton = (page: Page) => page.getByRole('button', { name: 'Прибрати нахил', exact: true });
@@ -69,15 +71,15 @@ test('oblique prism: offsets tilt the square prism, change the 3MF, and can be r
   await openSection(page, 'Основа');
   await openSection(page, 'Висота');
   await page.getByLabel('Багатокутник', { exact: true }).selectOption({ label: 'Квадрат' });
-  await entry(page, 'Висота AA₁').fill('1');
+  await (await entry(page, 'Висота AA₁')).fill('1');
 
   // The tilt stays collapsed; its summary still says the prism is right.
   await expect(tiltSection(page)).not.toHaveAttribute('open');
-  await expect(entry(page, 'Зміщення X')).toBeHidden();
+  await expect(page.getByLabel('Зміщення X', { exact: true })).toBeHidden();
   await expect(status(page)).toHaveText(/^Нахил\s*пряма\s*$/);
   await openSection(page, 'Нахил');
-  await expect(entry(page, 'Зміщення X')).toHaveValue('0');
-  await expect(entry(page, 'Зміщення Y')).toHaveValue('0');
+  await expect(await entry(page, 'Зміщення X')).toHaveValue('0');
+  await expect(await entry(page, 'Зміщення Y')).toHaveValue('0');
   await expect(resetButton(page)).toBeDisabled();
   await expectPreviewOf(page, 'Призма · 80 × 80 × 80 мм');
 
@@ -86,18 +88,18 @@ test('oblique prism: offsets tilt the square prism, change the 3MF, and can be r
   await expect(help).toHaveAttribute('aria-expanded', 'false');
   await help.click();
   await expect(help).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByText('X — уздовж AB, Y — перпендикулярно до AB')).toBeVisible();
+  await expect(page.getByText('X — уздовж AB, Y — перпендикулярно до AB').first()).toBeVisible();
   await help.press('Enter');
   await expect(page.getByText('X — уздовж AB, Y — перпендикулярно до AB')).toBeHidden();
 
   // The reference case: h = a and the upper base moved by a along X. The box is 2a × a × a, so a = h = 40 mm and the
   // volume is a²h = 64 000 mm³.
-  await entry(page, 'Зміщення X').fill('1');
+  await (await entry(page, 'Зміщення X')).fill('1');
   await expect(status(page)).toHaveText(/^Нахил\s*похила\s*$/);
   await expect(resetButton(page)).toBeEnabled();
   // Leaning, AA₁ is a slanted lateral edge, no longer the height: the field keeps its value under the plain name.
-  await expect(entry(page, 'Висота AA₁')).toHaveCount(0);
-  await expect(entry(page, 'Висота')).toHaveValue('1');
+  await expect(page.getByLabel('Висота AA₁', { exact: true })).toHaveCount(0);
+  await expect(await entry(page, 'Висота')).toHaveValue('1');
   const reference = geometry(1, 90, 1, 1, 0);
   await expectPreviewOf(page, 'Призма · 80 × 40 × 40 мм');
   const { measurements } = await downloadThreeMf(page);
@@ -106,7 +108,7 @@ test('oblique prism: offsets tilt the square prism, change the 3MF, and can be r
   await expectDownload(page, 'prism-4-sided.3mf', reference);
 
   // Negative and typed values: from −0,1 the buttons go to −0,25 and 0; from a quarter they move a full step.
-  const offsetX = entry(page, 'Зміщення X');
+  const offsetX = await entry(page, 'Зміщення X');
   await offsetX.fill('-0,1');
   await stepButton(page, 'Зміщення X', 'зменшити').click();
   await expect(offsetX).toHaveValue('-0,25');
@@ -118,32 +120,32 @@ test('oblique prism: offsets tilt the square prism, change the 3MF, and can be r
   await offsetX.press('ArrowDown');
   await expect(offsetX).toHaveValue('-0,25');
   // At h = a the slider ends where the lean reaches 15°: |X| ≤ a / tan 15° ≈ 3,732a with Y = 0.
-  await expect(slider(page, 'Зміщення X')).toHaveAttribute('min', '-3.732');
-  await slider(page, 'Зміщення X').press('Home');
+  await expect(await slider(page, 'Зміщення X')).toHaveAttribute('min', '-3.732');
+  await (await slider(page, 'Зміщення X')).press('Home');
   await expect(offsetX).toHaveValue('-3,732');
   await expect(stepButton(page, 'Зміщення X', 'зменшити')).toBeDisabled();
   await offsetX.fill('-1.35');
   await offsetX.blur();
   await expect(offsetX).toHaveValue('-1.35');
-  await expect(slider(page, 'Зміщення X')).toHaveAttribute('aria-valuetext', '-1,35');
-  await entry(page, 'Зміщення Y').fill('0,6');
+  await expect(await slider(page, 'Зміщення X')).toHaveAttribute('aria-valuetext', '-1,35');
+  await (await entry(page, 'Зміщення Y')).fill('0,6');
   const tilted = geometry(1, 90, 1, -1.35, 0.6);
   await expectPreviewOf(page, summaryOf('Призма', tilted));
   await expectDownload(page, 'prism-4-sided.3mf', tilted);
 
   // Collapsing keeps the values, and the summary reports the tilt.
   await tiltSection(page).locator('summary').click();
-  await expect(entry(page, 'Зміщення X')).toBeHidden();
+  await expect(page.getByLabel('Зміщення X', { exact: true })).toBeHidden();
   await expect(status(page)).toHaveText(/^Нахил\s*похила\s*$/);
   await expectDownload(page, 'prism-4-sided.3mf', tilted);
   await openSection(page, 'Нахил');
-  await expect(entry(page, 'Зміщення X')).toHaveValue('-1.35');
+  await expect(await entry(page, 'Зміщення X')).toHaveValue('-1.35');
 
   // Removing the tilt resets only the offsets: the base and the height stay.
   await resetButton(page).click();
   await expect(offsetX).toHaveValue('0');
-  await expect(entry(page, 'Зміщення Y')).toHaveValue('0');
-  await expect(entry(page, 'Висота AA₁')).toHaveValue('1');
+  await expect(await entry(page, 'Зміщення Y')).toHaveValue('0');
+  await expect(await entry(page, 'Висота AA₁')).toHaveValue('1');
   await expect(page.getByLabel('Багатокутник', { exact: true }).locator('option:checked')).toHaveText('Квадрат');
   await expect(status(page)).toHaveText(/^Нахил\s*пряма\s*$/);
   await expect(resetButton(page)).toBeDisabled();
@@ -162,11 +164,11 @@ test('oblique parallelepiped: offsets over a rectangle and a rhombus, with the r
   await openSection(page, 'Нахил');
 
   // α = 90°: an oblique solid over a 40 × 60 mm rectangle, h = 80 mm, the top moved by (20, −20) mm.
-  await entry(page, 'Сторона AD').fill('1,5');
-  await entry(page, 'Висота AA₁').fill('2');
-  await entry(page, 'Кут BAD').fill('90');
-  await entry(page, 'Зміщення X').fill('0,5');
-  await entry(page, 'Зміщення Y').fill('-0,5');
+  await (await entry(page, 'Сторона AD')).fill('1,5');
+  await (await entry(page, 'Висота AA₁')).fill('2');
+  await (await entry(page, 'Кут BAD')).fill('90');
+  await (await entry(page, 'Зміщення X')).fill('0,5');
+  await (await entry(page, 'Зміщення Y')).fill('-0,5');
   await expect(status(page)).toHaveText(/^Нахил\s*похилий\s*$/);
   const rectangle = geometry(1.5, 90, 2, 0.5, -0.5);
   await expectPreviewOf(page, 'Паралелепіпед · 60 × 80 × 80 мм');
@@ -176,18 +178,18 @@ test('oblique parallelepiped: offsets over a rectangle and a rhombus, with the r
   await expectDownload(page, 'parallelepiped.3mf', rectangle);
 
   // A rhombus with α = 60° and the top moved across the base.
-  await entry(page, 'Сторона AD').fill('1');
-  await entry(page, 'Висота').fill('1');
-  await entry(page, 'Кут BAD').fill('60');
-  await entry(page, 'Зміщення X').fill('-0,25');
-  await entry(page, 'Зміщення Y').fill('1,1');
+  await (await entry(page, 'Сторона AD')).fill('1');
+  await (await entry(page, 'Висота')).fill('1');
+  await (await entry(page, 'Кут BAD')).fill('60');
+  await (await entry(page, 'Зміщення X')).fill('-0,25');
+  await (await entry(page, 'Зміщення Y')).fill('1,1');
   const rhombus = geometry(1, 60, 1, -0.25, 1.1);
   await expectPreviewOf(page, summaryOf('Паралелепіпед', rhombus));
   await expectDownload(page, 'parallelepiped.3mf', rhombus);
 
   await resetButton(page).click();
-  await expect(entry(page, 'Кут BAD')).toHaveValue('60');
-  await expect(entry(page, 'Сторона AD')).toHaveValue('1');
+  await expect(await entry(page, 'Кут BAD')).toHaveValue('60');
+  await expect(await entry(page, 'Сторона AD')).toHaveValue('1');
   await expect(status(page)).toHaveText(/^Нахил\s*прямий\s*$/);
   await expectPreviewOf(page, summaryOf('Паралелепіпед', geometry(1, 60, 1, 0, 0)));
   await expectDownload(page, 'parallelepiped.3mf', geometry(1, 60, 1, 0, 0));
@@ -207,9 +209,9 @@ test('oblique prism: an invalid offset blocks the download, and the reset repair
     ['-', 'Введіть число, наприклад -0,5.'],
     ['', 'Введіть значення.'],
   ] as const) {
-    await entry(page, 'Зміщення Y').fill(text);
-    await expect(entry(page, 'Зміщення Y')).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.getByText(message)).toBeVisible();
+    await (await entry(page, 'Зміщення Y')).fill(text);
+    await expect(await entry(page, 'Зміщення Y')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByText(message).first()).toBeVisible();
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
     await expect(downloadButton(page)).toBeDisabled();
     // Neither right nor oblique while an offset is invalid.
@@ -219,15 +221,15 @@ test('oblique prism: an invalid offset blocks the download, and the reset repair
 
   // Collapsed, the group still reports the error, and the preview leads back to the field.
   await tiltSection(page).locator('summary').click();
-  await expect(entry(page, 'Зміщення Y')).toBeHidden();
+  await expect(page.getByLabel('Зміщення Y', { exact: true })).toBeHidden();
   await expect(status(page)).toHaveText(/^Нахил\s*помилка\s*$/);
-  await previewViewport(page).getByRole('button', { name: 'Зміщення Y', exact: true }).click();
+  await problemAction(page, 'Зміщення Y').click();
   await expect(tiltSection(page)).toHaveAttribute('open', '');
-  await expect(entry(page, 'Зміщення Y')).toBeFocused();
-  await expect(page.getByText('Введіть значення.')).toBeVisible();
+  await expect(await entry(page, 'Зміщення Y')).toBeFocused();
+  await expect(page.getByText('Введіть значення.').first()).toBeVisible();
 
   await resetButton(page).click();
-  await expect(entry(page, 'Зміщення Y')).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(await entry(page, 'Зміщення Y')).not.toHaveAttribute('aria-invalid', 'true');
   await expectPreviewOf(page, 'Призма · 40 × 34,6 × 80 мм');
 });
 
@@ -236,14 +238,14 @@ test('oblique prism: offsets belong to each shape and a change never offers outd
   await shapeSelect(page).selectOption({ label: 'Призма' });
   await openAllSections(page);
   await openSection(page, 'Нахил');
-  await entry(page, 'Зміщення X').fill('1');
+  await (await entry(page, 'Зміщення X')).fill('1');
   const prism = geometry(1, 90, 1, 1, 0);
   await page.getByLabel('Багатокутник', { exact: true }).selectOption({ label: 'Квадрат' });
-  await entry(page, 'Висота').fill('1');
+  await (await entry(page, 'Висота')).fill('1');
   await expectPreviewOf(page, summaryOf('Призма', prism));
 
   // Edit an offset and read the download button in the same task, before any rebuild can run.
-  const disabledRightAfterEdit = await entry(page, 'Зміщення Y').evaluate(async (input: HTMLInputElement) => {
+  const disabledRightAfterEdit = await (await entry(page, 'Зміщення Y')).evaluate(async (input: HTMLInputElement) => {
     input.value = '-1';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -259,15 +261,15 @@ test('oblique prism: offsets belong to each shape and a change never offers outd
   await openAllSections(page);
   await expect(status(page)).toHaveText(/^Нахил\s*прямий\s*$/);
   await openSection(page, 'Нахил');
-  await expect(entry(page, 'Зміщення X')).toHaveValue('0');
+  await expect(await entry(page, 'Зміщення X')).toHaveValue('0');
   await shapeSelect(page).selectOption('cuboid');
   await openAllSections(page);
   await expect(tiltSection(page)).toHaveCount(0);
   await shapeSelect(page).selectOption({ label: 'Призма' });
   await openAllSections(page);
   await expect(tiltSection(page)).toHaveAttribute('open', '');
-  await expect(entry(page, 'Зміщення X')).toHaveValue('1');
-  await expect(entry(page, 'Зміщення Y')).toHaveValue('-1');
+  await expect(await entry(page, 'Зміщення X')).toHaveValue('1');
+  await expect(await entry(page, 'Зміщення Y')).toHaveValue('-1');
   await expectPreviewOf(page, summaryOf('Призма', moved));
   await expectDownload(page, 'prism-4-sided.3mf', moved);
 });

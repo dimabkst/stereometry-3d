@@ -4,44 +4,76 @@ import { MODEL_SETTINGS_PATH } from '../../packages/engine/src/export/model-sett
 import { readThreeMf, readThreeMfPart } from '../../packages/engine/src/export/three-mf.test-helper.ts';
 import { findMeshDefects, type MeshMeasurements, measureMesh } from '../../packages/engine/src/mesh.ts';
 import {
+  builderCondition,
   collectErrors,
   dimensionsLine,
+  figureField,
   openAllSections,
   openSection,
-  parameterSection,
   previewViewport,
+  sectionStatus,
   shapeSelect,
+  shown,
+  startBuilder,
 } from './helpers.ts';
 
-const GENERATRIX = 'Положення спільної твірної';
-const PAIR = 'Повернути обидва перерізи';
-const ALTERNATIVE = 'Інше положення другої площини';
-const DIHEDRAL = 'Кут між площинами';
-
+/**
+ * A cylinder's two sections through a shared generatrix, by its section builder (stage 7): points A, B, C of the lower base's
+ * circle, the generatrix AA₁, the first section «Містить» AA₁ «через» B, «Додати переріз через ту саму твірну» «через» C or at
+ * an exact angle to the first, and the closing plane through BB₁ and CC₁, which leaves the prism ABCA₁B₁C₁.
+ */
+const ID = 'cylinder-builder';
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
-const checkbox = (page: Page, label: string) => page.getByRole('checkbox', { name: label, exact: true });
+const anyDownload = (page: Page) => page.getByRole('button', { name: /^Завантажити (частини · )?3MF$/ });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
+const checkbox = (page: Page, label: RegExp) => page.getByRole('checkbox', { name: label });
 const labels = (page: Page) => page.locator('model-viewer .point-label');
 const action = (page: Page, label: string) => page.getByRole('button', { name: label, exact: true });
 const diagram = (page: Page) => page.getByRole('figure').filter({ hasText: 'Нижня основа згори' });
+const readout = (page: Page) => page.locator(`#${ID}-linked-readout`);
+const PRISM = (3 * Math.sqrt(3)) / (4 * Math.PI);
 
+async function rimPoint(page: Page, angle: string): Promise<void> {
+  await action(page, 'Точка на колі основи').click();
+  await page.locator(`#${ID}-azimuth`).fill(angle);
+  await action(page, 'Поставити точку').click();
+}
+
+/** A, B, C at 0°, 120°, 240°; AA₁; the first section through AA₁ and B; the second through AA₁, as yet free about it. */
 async function chooseLinked(page: Page, leaning = false): Promise<void> {
   await page.goto('/');
   await shapeSelect(page).selectOption({ label: 'Циліндр' });
   await openAllSections(page);
   if (leaning) {
     await openSection(page, 'Нахил');
-    await entry(page, 'Зміщення верхньої основи').fill('0,8');
+    await (await entry(page, 'Зміщення верхньої основи')).fill('0,8');
   }
-  await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Через спільну твірну' });
+  await startBuilder(page);
   await openAllSections(page);
+  for (const angle of ['0', '120', '240']) await rimPoint(page, angle);
+  await action(page, 'Твірна').click();
+  await page.locator(`#${ID}-diameter-through`).selectOption({ label: 'A' });
+  await action(page, 'Побудувати твірну').click();
+  await builderCondition(page, { label: 'Твірна AA₁' }, 'Містить відрізок');
+  await builderCondition(page, { label: 'Точка B (на колі нижньої основи, φ = 120°)' }, 'Площина проходить через точку');
+  await action(page, 'Додати переріз через ту саму твірну').click();
 }
+
+const throughC = (page: Page) =>
+  builderCondition(page, { label: 'Точка C (на колі нижньої основи, φ = 240°)' }, 'Площина проходить через точку');
 
 async function expectReady(page: Page): Promise<void> {
   await expect(dimensionsLine(page)).toContainText('Габарити в зборі:', { timeout: 30_000 });
+  await previewViewport(page).scrollIntoViewIfNeeded();
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
   await expect(partsButton(page)).toBeEnabled({ timeout: 30_000 });
+}
+
+/** The section as the file records it. */
+async function sectionOf(page: Page): Promise<Record<string, unknown>> {
+  const [file] = await Promise.all([page.waitForEvent('download'), partsButton(page).click()]);
+  return JSON.parse(readThreeMfPart(new Uint8Array(await readFile(await file.path())), MODEL_SETTINGS_PATH) as string).sourceModel
+    .section;
 }
 
 /** Downloads the print file: closed objects on the bed, in millimetres. */
@@ -58,134 +90,119 @@ async function download(page: Page, fileName: string): Promise<{ names: string[]
   return { names: model.objects.map(({ name }) => name), objects };
 }
 
-test('cylinder: two planes through a shared generatrix, then a third through the other two, exported as separate parts', async ({
+test('cylinder: two sections through AA₁, B and C, then the closing one through BB₁ and CC₁, exported as separate parts', async ({
   page,
 }) => {
+  test.setTimeout(120_000);
   const errors = collectErrors(page);
   await chooseLinked(page);
+  await throughC(page);
+  await expect(readout(page)).toContainText('60°');
   await expectReady(page);
-  await expect(entry(page, PAIR)).toHaveValue(/^[-−]30$/);
-  await expect(entry(page, DIHEDRAL)).toHaveValue('60');
-  await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('два перерізи');
-  // The generatrix waits among the further settings.
-  await expect(entry(page, GENERATRIX)).toBeHidden();
-  await page.getByText('Додаткові налаштування', { exact: true }).click();
-  await expect(entry(page, GENERATRIX)).toHaveValue('0');
-  // The lower base: A, B and C, AB and AC, no BC without the third plane.
+  await expect(sectionStatus(page)).toContainText('два перерізи');
+  // The lower base: A, B and C, AB and AC, no BC without the closing plane; no parallel second cut beside them.
   await expect(diagram(page).locator('text')).toHaveText(['A', 'B', 'C']);
   await expect(diagram(page).locator('line')).toHaveCount(2);
-  // From −30° by 60° the other way would be the tangent plane: no alternative to offer. No parallel second cut either.
-  await expect(action(page, ALTERNATIVE)).toHaveCount(0);
-  await expect(checkbox(page, 'Інший бік')).toHaveCount(0);
-  await expect(checkbox(page, 'Додати паралельний переріз')).toHaveCount(0);
-  await expect(page.getByText('Третя площина проходить через дві інші твірні.')).toBeVisible();
-  // Apart, the shared generatrix AA₁ is on three parts, BB₁ and CC₁ on two each.
-  await expect(labels(page)).toHaveText(['A', 'A', 'A', 'A₁', 'A₁', 'A₁', 'B', 'B', 'B₁', 'B₁', 'C', 'C', 'C₁', 'C₁'], {
-    timeout: 30_000,
-  });
+  await expect(action(page, 'Додати паралельний переріз')).toBeDisabled();
   const two = await download(page, 'cylinder-two-shared-generatrix-sections.3mf');
   expect(two.names).toEqual(['cylinder-middle-part', 'cylinder-part-1', 'cylinder-part-2']);
   const whole = Math.PI * 40 ** 2 * 80;
   expect(two.objects.reduce((sum, object) => sum + object.volume, 0) / whole).toBeCloseTo(1, 2);
-  // Assembled, each generatrix is one label.
-  await checkbox(page, 'Розсунути частини').uncheck();
-  await expect(labels(page)).toHaveText(['A', 'A₁', 'B', 'B₁', 'C', 'C₁'], { timeout: 30_000 });
-  await checkbox(page, 'Розсунути частини').check();
+  // Apart, the shared generatrix AA₁ is on three parts, BB₁ and CC₁ on two each.
+  await action(page, 'Готово').click();
+  await expect(labels(page)).toHaveText(['A', 'A', 'A', 'A₁', 'A₁', 'A₁', 'B', 'B', 'B₁', 'B₁', 'C', 'C', 'C₁', 'C₁'], {
+    timeout: 30_000,
+  });
 
-  await checkbox(page, 'Додати третій переріз').check();
-  await expect(parameterSection(page, 'Переріз').locator('summary')).toContainText('три перерізи');
+  await checkbox(page, /^Замикальний переріз через BB₁ і CC₁$/).check();
+  await expect(sectionStatus(page)).toContainText('три перерізи');
   await expect(diagram(page).locator('line')).toHaveCount(3);
   await expectReady(page);
   const three = await download(page, 'cylinder-three-shared-generatrix-sections.3mf');
   expect(three.names).toEqual(['cylinder-middle-part', 'cylinder-part-1', 'cylinder-part-2', 'cylinder-part-3']);
-  expect(three.objects.reduce((sum, object) => sum + object.volume, 0) / whole).toBeCloseTo(1, 2);
-  // The middle part is the equilateral triangular prism inscribed in the base circle.
-  expect((three.objects[0]?.volume ?? 0) / (((3 * Math.sqrt(3)) / 4) * 40 ** 2 * 80)).toBeCloseTo(1, 2);
+  const total = three.objects.reduce((sum, object) => sum + object.volume, 0);
+  expect(total / whole).toBeCloseTo(1, 2);
+  // The middle part is the prism over the inscribed equilateral triangle: 3√3/(4π) of the cylinder, within the polygon's.
+  expect(Math.abs((three.objects[0]?.volume ?? 0) / total - PRISM)).toBeLessThan(5e-3);
 
   // One connector setting joins every outer part to the middle one at its own plane.
   await openSection(page, 'Кріплення');
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Ластівчин хвіст' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Ластівчин хвіст' });
   await expectReady(page);
   const joined = await download(page, 'cylinder-three-shared-generatrix-sections.3mf');
   expect(joined.names).toEqual(['cylinder-middle-part', 'cylinder-part-1', 'cylinder-part-2', 'cylinder-part-3']);
   expect(errors).toEqual([]);
 });
 
-test('cylinder: the pair turns with its button over the second plane’s tangent position, its solution kept', async ({ page }) => {
+test('cylinder: an exact angle to the first section, two positions, the tangent one refused; B moved, the planes follow', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
   const errors = collectErrors(page);
   await chooseLinked(page);
-  await expectReady(page);
-  const raise = page.getByRole('button', { name: `${PAIR}: збільшити`, exact: true });
-  // At 30° the second plane, 60° from the first, would be tangent: the buttons pass over the narrow gap about it.
-  for (const expected of ['-25', '-20', '-15', '-10', '-5', '0', '5', '10', '15', '20', '25', /^33[,.]\d+$/, '35']) {
-    await raise.click();
-    await expect(entry(page, PAIR)).toHaveValue(expected);
+  await builderCondition(page, 'q:0', 'Під кутом до першого перерізу');
+  await (await entry(page, 'Кут між площинами, °')).fill('60');
+  // At 60° from the plane through B one position holds C, the other is tangent along AA₁ (the inscribed angle of the arc AB).
+  const positions = page.getByRole('radio', { name: /^Положення [12]:/ });
+  await expect(positions).toHaveCount(2);
+  const outcomes: string[] = [];
+  for (const index of [0, 1]) {
+    await positions.nth(index).check();
+    outcomes.push((await page.locator(`#${ID}-linked`).getByRole('alert').count()) > 0 ? 'tangent' : 'cut');
   }
-  await expect(entry(page, DIHEDRAL)).toHaveValue('60');
+  expect(outcomes.sort()).toEqual(['cut', 'tangent']);
+  await expect(anyDownload(page)).toBeDisabled();
+  await positions.nth(outcomes.indexOf('cut') === 1 ? 1 : 0).check();
+  await expect(page.locator(`#${ID}-linked`).getByRole('alert')).toHaveCount(0);
   await expectReady(page);
-  const { names } = await download(page, 'cylinder-two-shared-generatrix-sections.3mf');
-  expect(names).toEqual(['cylinder-middle-part', 'cylinder-part-1', 'cylinder-part-2']);
-  // Typed at the tangent position: refused there, nothing else changed, the last valid model kept on screen.
-  await entry(page, PAIR).fill('30');
-  await expect(page.getByText(/^За цього повороту одна з площин лише торкається циліндра/)).toBeVisible();
-  await expect(partsButton(page)).toBeDisabled();
-  await expect(entry(page, DIHEDRAL)).toHaveValue('60');
-  await expect(diagram(page).locator('text')).toHaveText(['A', 'B', 'C']);
+  const first = await sectionOf(page);
+  expect(first).toMatchObject({ type: 'shared-generatrix', generatrixDeg: 0, firstPlaneDeg: -30, dihedralDeg: 60 });
+  // B moved to 150°: the first section follows it, the second keeps its angle of 60° to it, the choice of position kept.
+  await page.locator('[data-helper]').nth(1).getByRole('button', { name: 'Змінити', exact: true }).click();
+  await page.locator(`#${ID}-azimuth`).fill('150');
+  await action(page, 'Зберегти кут').click();
+  await expect(readout(page)).toContainText('60°');
+  await expectReady(page);
+  const moved = await sectionOf(page);
+  expect(moved).toMatchObject({ type: 'shared-generatrix', firstPlaneDeg: -15, dihedralDeg: 60 });
+  // The angle changed to 40°: the second plane follows, on the same side.
+  await (await entry(page, 'Кут між площинами, °')).fill('40');
+  await expect(readout(page)).toContainText('40°');
+  await expectReady(page);
+  expect(await sectionOf(page)).toMatchObject({ firstPlaneDeg: -15, dihedralDeg: 40, otherSide: moved.otherSide });
   expect(errors).toEqual([]);
 });
 
-test('cylinder: the other second plane is an explicit action, previewed while hovered, and changes nothing else', async ({
+test('cylinder: through the same point twice the sections coincide, named, nothing to download; another point recovers', async ({
   page,
 }) => {
   const errors = collectErrors(page);
   await chooseLinked(page);
+  await builderCondition(page, { label: 'Точка B (на колі нижньої основи, φ = 120°)' }, 'Площина проходить через точку');
+  await expect(page.locator(`#${ID}-linked`).getByRole('alert')).toContainText('Перерізи збігаються');
+  await expect(anyDownload(page)).toBeDisabled();
+  await page.getByRole('button', { name: /^Видалити умову «Через точку B/ }).click();
+  await throughC(page);
   await expectReady(page);
-  await action(page, 'Перший переріз — осьовий').click();
-  await expect(entry(page, PAIR)).toHaveValue('0');
-  await entry(page, DIHEDRAL).fill('40');
-  await expectReady(page);
-  const alternative = action(page, ALTERNATIVE);
-  await expect(diagram(page).locator('.alternative')).toHaveCount(0);
-  await alternative.hover();
-  await expect(diagram(page).locator('.alternative')).toHaveCount(2);
-  await alternative.click();
-  await expectReady(page);
-  await expect(entry(page, PAIR)).toHaveValue('0');
-  await expect(entry(page, DIHEDRAL)).toHaveValue('40');
-  const [file] = await Promise.all([page.waitForEvent('download'), partsButton(page).click()]);
-  const settings = JSON.parse(readThreeMfPart(new Uint8Array(await readFile(await file.path())), MODEL_SETTINGS_PATH) as string);
-  expect(settings.sourceModel.section).toMatchObject({ firstPlaneDeg: 0, dihedralDeg: 40, otherSide: true });
-  // At 90° both second planes are one: nothing to offer. With the first plane axial, that one would be tangent: the problem is
-  // said at the angle just typed.
-  await entry(page, DIHEDRAL).fill('90');
-  await expect(page.getByText(/^За цього кута друга площина лише торкається циліндра/)).toBeVisible();
-  await entry(page, PAIR).fill('-45');
-  await expectReady(page);
-  await expect(alternative).toHaveCount(0);
-  // Focusing the generatrix highlights AA₁ in the preview.
-  await page.getByText('Додаткові налаштування', { exact: true }).click();
-  await entry(page, GENERATRIX).focus();
-  await expect(page.locator('model-viewer .point-label.highlighted').first()).toBeVisible();
-  const highlighted = await page.locator('model-viewer .point-label.highlighted').allTextContents();
-  expect(new Set(highlighted)).toEqual(new Set(['A', 'A₁']));
   expect(errors).toEqual([]);
 });
 
-test('cylinder: the planes through a shared generatrix of a leaning cylinder start from its own generatrices', async ({
+test('cylinder: the sections through a generatrix of a leaning cylinder: the angle from their normals, the same prism', async ({
   page,
 }) => {
+  test.setTimeout(120_000);
   const errors = collectErrors(page);
   await chooseLinked(page, true);
+  await throughC(page);
+  // A lean changes the angle between the planes through the same generatrices 120° apart: not the chords' 60°.
+  await expect(readout(page)).toBeVisible();
+  await expect(readout(page)).not.toContainText(': 60°');
+  await checkbox(page, /^Замикальний переріз/).check();
   await expectReady(page);
-  // A lean changes the angles of the planes through the same generatrices 120° apart.
-  await expect(entry(page, DIHEDRAL)).not.toHaveValue('60');
-  // A small angle between the planes is a valid section: built, with a warning about the thin part.
-  await entry(page, DIHEDRAL).fill('1');
-  await expectReady(page);
-  await expect(page.getByText(/має завтовшки лише .* мм — її може не вдатися надрукувати/)).toBeVisible();
-  await entry(page, DIHEDRAL).fill('50');
-  await expectReady(page);
-  const { names } = await download(page, 'cylinder-two-shared-generatrix-sections.3mf');
-  expect(names).toEqual(['cylinder-middle-part', 'cylinder-part-1', 'cylinder-part-2']);
+  const { names, objects } = await download(page, 'cylinder-three-shared-generatrix-sections.3mf');
+  expect(names).toEqual(['cylinder-middle-part', 'cylinder-part-1', 'cylinder-part-2', 'cylinder-part-3']);
+  const total = objects.reduce((sum, object) => sum + object.volume, 0);
+  // The prism over the same triangle, sheared along the axis: the same share of the cylinder.
+  expect(Math.abs((objects[0]?.volume ?? 0) / total - PRISM)).toBeLessThan(5e-3);
   expect(errors).toEqual([]);
 });

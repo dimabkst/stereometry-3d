@@ -1,4 +1,4 @@
-import { type ConeShape, type CylinderShape, DEFAULT_MAGNET, type MagnetConnector } from '@diploma-3d/schema';
+import { type ConeShape, type CylinderShape, DEFAULT_MAGNET, type MagnetConnector } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import { loadGeometryKernel } from '../kernel.ts';
 import type { Vec3 } from '../mesh.ts';

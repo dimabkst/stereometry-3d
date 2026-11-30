@@ -1,4 +1,4 @@
-import type { ConnectorProfile } from '@diploma-3d/schema';
+import type { ConnectorProfile } from '@stereometry-3d/schema';
 import type { Vec2 } from '../shapes/polygon.ts';
 
 /**

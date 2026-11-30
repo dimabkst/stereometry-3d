@@ -67,7 +67,7 @@ test('oblique cylinder: the upper base moves along X, the dimensions and file fo
   await expect(offset(page, 'cylinder')).toHaveValue('0');
   await expect(removeTilt(page)).toBeDisabled();
   await page.getByRole('button', { name: 'Як працює зміщення?' }).click();
-  await expect(page.getByText('Центр верхньої основи зсувається вздовж осі X')).toBeVisible();
+  await expect(page.getByText('Центр верхньої основи зсувається вздовж осі X').first()).toBeVisible();
   await expectDownloaded(page, 'cylinder', geometry('cylinder', 2, 0));
 
   // h = r and d = r: the box is 3r × 2r × r, so r = h = d = 80/3 mm and the generatrix is r·√2.
@@ -93,7 +93,9 @@ test('oblique cylinder: the upper base moves along X, the dimensions and file fo
   await expect(stepButton(page, 'cylinder', 'збільшити')).toBeDisabled();
   await expectPreviewOf(page, summary('cylinder', geometry('cylinder', 1, 3.732)));
   await field.fill('3,8');
-  await expect(page.getByText('Кут нахилу має бути не менше 15°: за цієї висоти допустимо від 0 до 3,732.')).toBeVisible();
+  await expect(
+    page.getByText('Кут нахилу має бути не менше 15°: за цієї висоти допустимо від 0 до 3,732.').first(),
+  ).toBeVisible();
   await expect(downloadButton(page)).toBeDisabled();
   await field.fill('1.35');
   await field.blur();
@@ -160,7 +162,7 @@ test('oblique cylinder and cone: invalid displacements, separate values and no o
   ] as const) {
     await offset(page, 'cylinder').fill(text);
     await expect(offset(page, 'cylinder')).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.getByText(message)).toBeVisible();
+    await expect(page.getByText(message).first()).toBeVisible();
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
     await expect(downloadButton(page)).toBeDisabled();
     await expect(status(page)).toHaveText(tiltState('помилка'));

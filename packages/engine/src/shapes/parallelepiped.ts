@@ -1,4 +1,4 @@
-import type { ParallelepipedShape, PhysicalScale } from '@diploma-3d/schema';
+import type { ParallelepipedShape, PhysicalScale } from '@stereometry-3d/schema';
 import { parallelogramVertices } from './parallelogram.ts';
 import { type PrismDimensions, type PrismProportions, prismDimensionsMm } from './prism-geometry.ts';
 

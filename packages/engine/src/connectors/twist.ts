@@ -3,7 +3,7 @@ import {
   TWIST_AXIAL_CLEARANCE_LIMITS,
   TWIST_CLEARANCE_LIMITS,
   type TwistConnector,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import type { Manifold, Mat4 } from 'manifold-3d';
 import { ConnectorUnsuitableError, ConnectorVerificationError } from '../errors.ts';
 import type { GeometryKernel } from '../kernel.ts';

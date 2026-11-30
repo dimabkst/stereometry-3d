@@ -1,5 +1,5 @@
 {
-  "name": "@diploma-3d/web",
+  "name": "@stereometry-3d/web",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -9,8 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@diploma-3d/engine": "workspace:*",
-    "@diploma-3d/schema": "workspace:*",
+    "@stereometry-3d/engine": "workspace:*",
+    "@stereometry-3d/schema": "workspace:*",
     "@fontsource-variable/jetbrains-mono": "5.3.0",
     "@fontsource-variable/roboto-flex": "5.3.0",
     "@google/model-viewer": "4.4.0",

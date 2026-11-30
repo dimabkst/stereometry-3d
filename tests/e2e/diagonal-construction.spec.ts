@@ -1,95 +1,57 @@
-import { readFile } from 'node:fs/promises';
+/**
+ * Diagonal sections of the cube and the parallelepipeds through the section builder: «Містить відрізок» for a base diagonal and
+ * «Паралельна до нього» for the lateral edge AA₁, the diagonal picked by «Діагональ» or by name. A plane parallel to the
+ * diagonal section but displaced is «Паралельна до» both. The cases and their assertions are those of the earlier longitudinal
+ * section through a diagonal, which the builder replaced for these solids at stage 4.
+ */
 import { expect, type Page, test } from '@playwright/test';
-import { MODEL_SETTINGS_PATH } from '../../packages/engine/src/export/model-settings.ts';
-import { readThreeMf, readThreeMfPart } from '../../packages/engine/src/export/three-mf.test-helper.ts';
-import { findMeshDefects } from '../../packages/engine/src/mesh.ts';
-import { collectErrors, openAllSections, openSection, previewViewport, shapeSelect } from './helpers.ts';
+import {
+  builderCondition,
+  builderExport,
+  clearBuilderConditions,
+  collectErrors,
+  expectOnPlane,
+  modelViewer,
+  openAllSections,
+  previewViewport,
+  selectSolid,
+  shapeSelect,
+  shown,
+  startBuilder,
+  vertexOnScreen,
+} from './helpers.ts';
 
-const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
-const picker = (page: Page) => page.getByRole('button', { name: /^Діагональ/ });
-const done = (page: Page) => page.getByRole('button', { name: 'Готово', exact: true }).click();
+type Vec3 = readonly [number, number, number];
+const dot = (a: readonly number[], b: readonly number[]) =>
+  (a[0] as number) * (b[0] as number) + (a[1] as number) * (b[1] as number) + (a[2] as number) * (b[2] as number);
+const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const list = (page: Page) => page.locator('[id$="-builder-element-list"]');
+const click = async (page: Page, point: { x: number; y: number }) => page.mouse.click(point.x, point.y);
 
-async function expectLoaded(page: Page): Promise<void> {
+async function start(page: Page, shape = 'Куб'): Promise<void> {
+  await page.goto('/');
+  if (shape === 'Куб') await shapeSelect(page).selectOption({ label: 'Куб' });
+  else await selectSolid(page, shape);
+  await openAllSections(page);
+  if (shape === 'Паралелепіпед') {
+    await page.getByLabel('Зміщення X', { exact: true }).fill('0,4');
+    await page.getByLabel('Зміщення Y', { exact: true }).fill('0,2');
+  }
+  await startBuilder(page);
   await previewViewport(page).scrollIntoViewIfNeeded();
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
 }
 
-async function chooseDiagonalSection(page: Page, shape = 'Куб'): Promise<void> {
-  await page.goto('/');
-  await shapeSelect(page).selectOption({ label: shape });
-  await openAllSections(page);
-  await openSection(page, 'Переріз');
-  await page.getByLabel('Тип перерізу', { exact: true }).selectOption({ label: 'Поздовжній' });
-  await openAllSections(page);
-  await page.getByLabel('Слід на основі', { exact: true }).selectOption({ label: 'Через діагональ' });
-  await expectLoaded(page);
+/** A diagonal drawn by «Діагональ» and two vertices clicked on the model. */
+async function drawDiagonal(page: Page, first: string, second: string): Promise<void> {
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
+  await click(page, await vertexOnScreen(page, first));
+  await click(page, await vertexOnScreen(page, second));
 }
-
-/** Where a vertex is on the page, from its own label's anchor. */
-async function screenPoint(page: Page, id: string): Promise<{ x: number; y: number }> {
-  await expectLoaded(page);
-  await page.waitForTimeout(300);
-  const point = await page.evaluate(
-    (name) => {
-      const viewer = document.querySelector('model-viewer') as unknown as HTMLElement & {
-        queryHotspot(name: string): { canvasPosition: { x: number; y: number } } | null;
-      };
-      const slot = Array.from(viewer.querySelectorAll('[slot]'), (element) => element.getAttribute('slot') ?? '').find(
-        (candidate) => candidate.startsWith(`hotspot-${name}-`),
-      );
-      const hit = slot === undefined ? null : viewer.queryHotspot(slot);
-      const box = viewer.getBoundingClientRect();
-      return hit === null ? null : { x: box.left + hit.canvasPosition.x, y: box.top + hit.canvasPosition.y };
-    },
-    id.replace('1', '₁'),
-  );
-  if (point === null) throw new Error(`No point ${id} on screen.`);
-  return point;
-}
-
-/** A point a quarter of the way along a diagonal, off the other diagonal that crosses it in the middle. */
-async function onDiagonal(page: Page, from: string, to: string): Promise<{ x: number; y: number }> {
-  const [a, b] = [await screenPoint(page, from), await screenPoint(page, to)];
-  return { x: a.x + 0.25 * (b.x - a.x), y: a.y + 0.25 * (b.y - a.y) };
-}
-
-const click = async (page: Page, point: { x: number; y: number }) => page.mouse.click(point.x, point.y);
-
-type Longitudinal = {
-  readonly trace: string;
-  readonly traceSegment?: readonly string[];
-  readonly through?: boolean;
-  readonly positionPercent: number;
-};
-
-async function download(page: Page): Promise<{ names: string[]; section: Longitudinal & { secondPositionPercent?: number } }> {
-  await expect(partsButton(page)).toBeEnabled({ timeout: 30_000 });
-  const [file] = await Promise.all([page.waitForEvent('download'), partsButton(page).click()]);
-  const bytes = new Uint8Array(await readFile(await file.path()));
-  const { model } = readThreeMf(bytes);
-  for (const { mesh } of model.objects) expect(findMeshDefects(mesh)).toEqual([]);
-  return {
-    names: model.objects.map(({ name }) => name),
-    section: JSON.parse(readThreeMfPart(bytes, MODEL_SETTINGS_PATH) as string).sourceModel.section,
-  };
-}
-
-const offered = (page: Page) =>
-  page.evaluate(() =>
-    Object.fromEntries(
-      Array.from(document.querySelectorAll('.overlay .offered'), (line) => [
-        line.getAttribute('data-line'),
-        line
-          .getAttribute('class')
-          ?.split(' ')
-          .filter((name) => ['candidate', 'selected', 'in-plane', 'hover'].includes(name)),
-      ]),
-    ),
-  );
 
 const cameraTarget = (page: Page) =>
-  page.locator('model-viewer').evaluate((viewer) => {
-    const { x, y, z } = (viewer as unknown as { getCameraTarget(): { x: number; y: number; z: number } }).getCameraTarget();
+  modelViewer(page).evaluate((element) => {
+    const { x, y, z } = (element as unknown as { getCameraTarget(): { x: number; y: number; z: number } }).getCameraTarget();
     return [x, y, z];
   });
 
@@ -97,100 +59,96 @@ test('cube: a diagonal clicked, two opposite vertices of either base, and the na
   page,
 }) => {
   const errors = collectErrors(page);
-  await chooseDiagonalSection(page);
-  await expect(picker(page)).toContainText('AC');
-  // Opening the field alone changes nothing, and shows all four base diagonals, AC's in the plane.
-  await picker(page).click();
-  await expect
-    .poll(() => offered(page))
-    .toEqual({
-      'A-C': ['in-plane'],
-      'A1-C1': ['in-plane'],
-      'B-D': ['candidate'],
-      'B1-D1': ['candidate'],
-    });
-  expect((await download(page)).section).toMatchObject({ trace: 'diagonal', traceSegment: ['A', 'C'], through: true });
+  await start(page);
+  await builderCondition(page, 's:A-C', 'Містить відрізок');
+  await builderCondition(page, 's:A-A1', 'Паралельна до нього');
+  let file = await builderExport(page);
+  const { v } = file;
+  expectOnPlane(file.plane, { A: v.A as Vec3, C: v.C as Vec3, A1: v.A1 as Vec3, C1: v.C1 as Vec3 });
   const target = await cameraTarget(page);
-  // BD, clicked on the lower base, the pointer over it first.
-  const bd = await onDiagonal(page, 'B', 'D');
-  await page.mouse.move(bd.x, bd.y);
-  await expect.poll(async () => (await offered(page))['B-D']).toEqual(['candidate', 'hover']);
-  await click(page, bd);
-  await expect(picker(page)).toContainText('BD');
-  await expect(page.getByLabel('Або зі списку', { exact: true })).toHaveValue('B-D');
-  expect((await download(page)).section).toMatchObject({ traceSegment: ['B', 'D'], through: true, positionPercent: 50 });
-  // C₁ then A₁, upper base: AC, the same family as A and C.
-  await click(page, await screenPoint(page, 'C1'));
-  await expect(page.getByText(/^Перша вершина — C₁\./)).toBeVisible();
-  await click(page, await screenPoint(page, 'A1'));
-  await expect(picker(page)).toContainText('AC');
-  await expect(page.getByLabel('Або зі списку', { exact: true })).toHaveValue('A-C');
-  // A, then B beside it: refused, A kept; then C completes it.
-  await page.getByLabel('Або зі списку', { exact: true }).selectOption({ label: 'BD (і B₁D₁)' });
-  await click(page, await screenPoint(page, 'A'));
-  await click(page, await screenPoint(page, 'B'));
-  await expect(
-    page.getByText('A і B — сусідні вершини основи, тож AB — її сторона, а не діагональ. Оберіть підсвічену вершину.'),
-  ).toBeVisible();
-  await expect(page.getByText(/^Перша вершина — A\./)).toBeVisible();
-  await click(page, await screenPoint(page, 'C1'));
-  await expect(page.getByText(/^A і C₁ лежать у різних основах/)).toBeVisible();
-  await click(page, await screenPoint(page, 'C'));
-  await expect(picker(page)).toContainText('AC');
+  // BD by two vertices clicked, in place of AC.
+  await page.getByRole('button', { name: 'Видалити умову «Містить діагональ основи AC»' }).click();
+  await drawDiagonal(page, 'B', 'D');
+  await expect(list(page)).toHaveValue('s:B-D');
+  await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
+  file = await builderExport(page);
+  expectOnPlane(file.plane, { B: v.B as Vec3, D: v.D as Vec3, B1: v.B1 as Vec3, D1: v.D1 as Vec3 });
+  // C₁ then A₁, the upper base's diagonal: the same plane as through AC.
+  await page.getByRole('button', { name: 'Видалити умову «Містить діагональ основи BD»' }).click();
+  await drawDiagonal(page, 'C1', 'A1');
+  await expect(list(page)).toHaveValue('s:A1-C1');
+  await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
+  file = await builderExport(page);
+  expectOnPlane(file.plane, { A: v.A as Vec3, C: v.C as Vec3 });
+  // A, then B beside it: refused as an edge, A kept; then C completes it.
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
+  await click(page, await vertexOnScreen(page, 'A'));
+  await click(page, await vertexOnScreen(page, 'B'));
+  await expect(page.getByText('AB — ребро куба, а не діагональ.').first()).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
+  await click(page, await vertexOnScreen(page, 'C'));
+  await expect(list(page)).toHaveValue('s:A-C');
   expect(await cameraTarget(page)).toEqual(target);
-  // Reopened: the same choice.
-  await done(page);
-  await picker(page).click();
-  await expect(page.getByLabel('Або зі списку', { exact: true })).toHaveValue('A-C');
   expect(errors).toEqual([]);
 });
 
-test('a plane moved off its diagonal stays where it is when the upper diagonal is clicked, and is said to be parallel', async ({
+test('a plane parallel to the diagonal section stays where it is when the upper diagonal is named; containing AC brings it back', async ({
   page,
 }) => {
   const errors = collectErrors(page);
-  await chooseDiagonalSection(page, 'Прямокутний паралелепіпед');
+  await start(page, 'Прямокутний паралелепіпед');
+  await builderCondition(page, 's:A-C', 'Паралельна до нього');
+  await builderCondition(page, 's:A-A1', 'Паралельна до нього');
   await page.getByLabel('Положення', { exact: true }).fill('65');
-  await expect(
-    page.getByText('Площина паралельна діагональному перерізу через AC, але не проходить через діагональ.'),
-  ).toBeVisible();
-  const moved = (await download(page)).section;
-  expect(moved).toMatchObject({ traceSegment: ['A', 'C'], positionPercent: 65 });
-  expect(moved.through ?? false).toBe(false);
-  await picker(page).click();
-  await click(page, await onDiagonal(page, 'A1', 'C1'));
+  const moved = await builderExport(page);
+  const { v } = moved;
+  expect(Math.abs(dot(moved.plane.normal, v.A as Vec3) - moved.plane.offset)).toBeGreaterThan(1);
+  expect(dot(moved.plane.normal, minus(v.C as Vec3, v.A as Vec3))).toBeCloseTo(0, 6);
+  // Parallel to A₁C₁ instead: the same direction, the plane kept at 65 %.
+  await page.getByRole('button', { name: 'Видалити умову «Паралельна до прямої AC»' }).click();
+  await builderCondition(page, 's:A1-C1', 'Паралельна до нього');
   await expect(page.getByLabel('Положення', { exact: true })).toHaveValue('65');
-  expect((await download(page)).section).toEqual(moved);
-  // Through the diagonal again, by the existing action.
-  await done(page);
-  await page.getByRole('button', { name: 'Провести через цю лінію', exact: true }).click();
-  await expect(page.getByText(/^Діагональний переріз: площина проходить через діагональ AC/)).toBeVisible();
+  const same = await builderExport(page);
+  expect(Math.abs(dot(same.plane.normal, moved.plane.normal))).toBeCloseTo(1, 9);
+  expect(Math.abs(same.plane.offset)).toBeCloseTo(Math.abs(moved.plane.offset), 6);
+  // Through the diagonal again: containing AC.
+  await builderCondition(page, 's:A-C', 'Містить відрізок');
+  const through = await builderExport(page);
+  expectOnPlane(through.plane, { A: v.A as Vec3, C: v.C as Vec3, A1: v.A1 as Vec3, C1: v.C1 as Vec3 });
   expect(errors).toEqual([]);
 });
 
-test('an oblique parallelepiped: a second plane parallel to the first, kept when the family changes; the angle trace as before', async ({
+test('an oblique parallelepiped: a second plane parallel to the first, kept when the diagonal changes; the trace at 30° to AB', async ({
   page,
 }) => {
   const errors = collectErrors(page);
-  await chooseDiagonalSection(page, 'Паралелепіпед');
-  await page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }).click();
-  const two = await download(page);
+  await start(page, 'Паралелепіпед');
+  await builderCondition(page, 's:A-C', 'Містить відрізок');
+  await builderCondition(page, 's:A-A1', 'Паралельна до нього');
+  await (await shown(page, page.getByRole('button', { name: 'Додати паралельний переріз', exact: true }))).click();
+  const two = await builderExport(page);
   expect(two.names).toContain('parallelepiped-middle-part');
   const second = two.section.secondPositionPercent;
   expect(second).toBeDefined();
-  await picker(page).click();
-  await click(page, await screenPoint(page, 'B'));
-  await click(page, await screenPoint(page, 'D'));
-  await expect(picker(page)).toContainText('BD');
-  await done(page);
-  const turned = await download(page);
-  expect(turned.section).toMatchObject({ traceSegment: ['B', 'D'], secondPositionPercent: second });
+  expectOnPlane(two.plane, { A: two.v.A as Vec3, C1: two.v.C1 as Vec3 });
+  await page.getByRole('button', { name: 'Видалити умову «Містить діагональ основи AC»' }).click();
+  await drawDiagonal(page, 'B', 'D');
+  await page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
+  const turned = await builderExport(page);
+  expect(turned.section.secondPositionPercent).toBe(second);
   expect(turned.names).toContain('parallelepiped-middle-part');
-  // The trace at an angle to AB, by its own field.
-  await page.getByLabel('Слід на основі', { exact: true }).selectOption({ label: 'Під кутом до ребра AB' });
-  await page.getByLabel('Кут сліду до AB', { exact: true }).fill('30');
-  expect((await download(page)).section).toMatchObject({ trace: 'angle', traceAngleDeg: 30 });
-  await expect(picker(page)).toHaveCount(0);
+  expectOnPlane(turned.plane, { B: turned.v.B as Vec3, D1: turned.v.D1 as Vec3 });
+  // The trace at an angle to AB, by its own condition: the trace's direction at 30° to AB, along the lateral edges.
+  await clearBuilderConditions(page);
+  await builderCondition(page, 's:A-A1', 'Паралельна до нього');
+  await builderCondition(page, 'f:ABCD', 'Слід у грані під кутом до ребра');
+  await page.locator('[data-condition]').last().getByRole('textbox', { name: 'Кут сліду до ребра, °' }).fill('30');
+  const angled = await builderExport(page);
+  const ab = minus(angled.v.B as Vec3, angled.v.A as Vec3);
+  const trace = [Math.cos(Math.PI / 6) * Math.sign(ab[0]), Math.sin(Math.PI / 6), 0];
+  expect(dot(angled.plane.normal, trace)).toBeCloseTo(0, 9);
+  expect(dot(angled.plane.normal, minus(angled.v.A1 as Vec3, angled.v.A as Vec3))).toBeCloseTo(0, 6);
   expect(errors).toEqual([]);
 });
 
@@ -199,12 +157,12 @@ test.describe('on a phone', () => {
 
   test('two opposite vertices tapped choose the diagonal', async ({ page }) => {
     const errors = collectErrors(page);
-    await chooseDiagonalSection(page);
-    await picker(page).click();
-    const [b, d] = [await screenPoint(page, 'B1'), await screenPoint(page, 'D1')];
+    await start(page);
+    await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
+    const [b, d] = [await vertexOnScreen(page, 'B1'), await vertexOnScreen(page, 'D1')];
     await page.touchscreen.tap(b.x, b.y);
     await page.touchscreen.tap(d.x, d.y);
-    await expect(picker(page)).toContainText('BD');
+    await expect(list(page)).toHaveValue('s:B1-D1');
     expect(errors).toEqual([]);
   });
 });

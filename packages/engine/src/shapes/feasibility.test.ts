@@ -5,7 +5,7 @@ import {
   ROUND_HEIGHT_LIMITS,
   type Shape,
   TILT_OFFSET_LIMITS,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { InvalidModelSpecError } from '../errors.ts';
 import { type GeometryKernel, loadGeometryKernel } from '../kernel.ts';

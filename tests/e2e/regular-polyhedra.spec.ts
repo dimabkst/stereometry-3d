@@ -67,7 +67,7 @@ for (const solid of solids) {
     await openAllSections(page);
 
     // Fixed proportions: one line, no groups or measurements table.
-    await expect(page.getByText(solid.note)).toBeVisible();
+    await expect(page.getByText(solid.note).first()).toBeVisible();
     await expect(page.locator('details')).toHaveCount(0);
     await expect(page.getByRole('slider')).toHaveCount(0);
     // The print size is the only field, shared by every solid.
@@ -124,14 +124,14 @@ test('regular polyhedra: switching to and from parameterised shapes updates cont
   await expectPreviewOf(page, summary(dodecahedron));
   await expect(page.getByRole('slider')).toHaveCount(0);
   await expect(page.getByLabel('Висота h', { exact: true })).toHaveCount(0);
-  await expect(page.getByText(dodecahedron.note)).toBeVisible();
+  await expect(page.getByText(dodecahedron.note).first()).toBeVisible();
   expect((await downloadThreeMf(page)).fileName).toBe('dodecahedron.3mf');
 
   // From one polyhedron to another, the line and the dimensions change.
   await shapeSelect(page).selectOption({ label: octahedron.label });
   await openAllSections(page);
   await expectPreviewOf(page, summary(octahedron));
-  await expect(page.getByText(octahedron.note)).toBeVisible();
+  await expect(page.getByText(octahedron.note).first()).toBeVisible();
   expectSizesClose((await downloadThreeMf(page)).measurements.size, geometry(octahedron).size, 1e-3);
 
   // Rapid switches end on a prism, whose own controls and file return.

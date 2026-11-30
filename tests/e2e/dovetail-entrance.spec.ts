@@ -4,6 +4,9 @@ import { readThreeMf } from '../../packages/engine/src/export/three-mf.test-help
 import { findMeshDefects } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  coneCut,
+  cylinderCut,
+  figureField,
   type ModelViewerElement,
   modelViewer,
   openAllSections,
@@ -11,10 +14,11 @@ import {
   parameterSection,
   previewViewport,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 const ENTRANCE = 'Вхід у паз';
 
 async function expectReady(page: Page): Promise<void> {
@@ -33,11 +37,11 @@ test('a cone’s axial cut: the groove opens at the top or towards the base, wit
   await shapeSelect(page).selectOption({ label: 'Конус' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Вертикальний' });
+  await coneCut(page, 'Вертикальний');
   await openAllSections(page);
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Ластівчин хвіст' });
-  await expect(entry(page, ENTRANCE).locator('option')).toHaveText(['Зверху', 'Знизу']);
-  await expect(entry(page, ENTRANCE)).toHaveValue('standard');
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Ластівчин хвіст' });
+  await expect((await entry(page, ENTRANCE)).locator('option')).toHaveText(['Зверху', 'Знизу']);
+  await expect(await entry(page, ENTRANCE)).toHaveValue('standard');
   await expectReady(page);
   const top = await partsFile(page);
 
@@ -47,12 +51,14 @@ test('a cone’s axial cut: the groove opens at the top or towards the base, wit
       return { theta, phi };
     });
   const before = await orbit();
-  await entry(page, ENTRANCE).selectOption({ label: 'Знизу' });
+  await (await entry(page, ENTRANCE)).selectOption({ label: 'Знизу' });
   await expectReady(page);
   const after = await orbit();
   expect(after.theta).toBeCloseTo(before.theta, 6);
   expect(after.phi).toBeCloseTo(before.phi, 6);
-  await expect(parameterSection(page, 'Кріплення').getByText(/Паз відкритий унизу, біля основи/)).toBeAttached();
+  await expect(
+    (await shown(page, parameterSection(page, 'Кріплення'))).getByText(/Паз відкритий унизу, біля основи/),
+  ).toBeAttached();
   const bottom = await partsFile(page);
   const [topParts, bottomParts] = [top, bottom].map((bytes) => readThreeMf(bytes).model.objects);
   expect(bottomParts?.map(({ name }) => name)).toEqual(topParts?.map(({ name }) => name));
@@ -60,17 +66,17 @@ test('a cone’s axial cut: the groove opens at the top or towards the base, wit
   expect(Buffer.from(bottom).equals(Buffer.from(top))).toBe(false);
 
   // Back and forth: the same files as before, the last choice wins.
-  await entry(page, ENTRANCE).selectOption({ label: 'Зверху' });
-  await entry(page, ENTRANCE).selectOption({ label: 'Знизу' });
-  await entry(page, ENTRANCE).selectOption({ label: 'Зверху' });
+  await (await entry(page, ENTRANCE)).selectOption({ label: 'Зверху' });
+  await (await entry(page, ENTRANCE)).selectOption({ label: 'Знизу' });
+  await (await entry(page, ENTRANCE)).selectOption({ label: 'Зверху' });
   await expectReady(page);
-  await expect(entry(page, ENTRANCE)).toHaveValue('standard');
+  await expect(await entry(page, ENTRANCE)).toHaveValue('standard');
   expect(Buffer.from(await partsFile(page)).equals(Buffer.from(top))).toBe(true);
   // A new size keeps the choice.
-  await entry(page, ENTRANCE).selectOption({ label: 'Знизу' });
-  await entry(page, 'Найбільший габарит').fill('120');
+  await (await entry(page, ENTRANCE)).selectOption({ label: 'Знизу' });
+  await (await entry(page, 'Найбільший габарит')).fill('120');
   await expectReady(page);
-  await expect(entry(page, ENTRANCE)).toHaveValue('opposite');
+  await expect(await entry(page, ENTRANCE)).toHaveValue('opposite');
   expect(errors).toEqual([]);
 });
 
@@ -80,11 +86,11 @@ test('a horizontal cut names the two lateral sides', async ({ page }) => {
   await shapeSelect(page).selectOption({ label: 'Циліндр' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Паралельно основам' });
+  await cylinderCut(page, 'Паралельно основам');
   await openAllSections(page);
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Ластівчин хвіст' });
-  await expect(entry(page, ENTRANCE).locator('option')).toHaveText(['З одного боку', 'З протилежного боку']);
-  await entry(page, ENTRANCE).selectOption({ label: 'З протилежного боку' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Ластівчин хвіст' });
+  await expect((await entry(page, ENTRANCE)).locator('option')).toHaveText(['З одного боку', 'З протилежного боку']);
+  await (await entry(page, ENTRANCE)).selectOption({ label: 'З протилежного боку' });
   await expectReady(page);
   expect(errors).toEqual([]);
 });

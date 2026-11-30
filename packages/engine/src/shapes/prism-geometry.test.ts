@@ -5,8 +5,8 @@ import type {
   RegularPrismShape,
   TrapezoidPrismShape,
   TrianglePrismShape,
-} from '@diploma-3d/schema';
-import { isWithinMinimumInclination } from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
+import { isWithinMinimumInclination } from '@stereometry-3d/schema';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type GeometryKernel, loadGeometryKernel } from '../kernel.ts';
 import {

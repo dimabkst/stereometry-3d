@@ -36,8 +36,9 @@ describe('a second parallel plane of the ball', () => {
     expect(initialParameterChoices().ballSecondCut).toBe(false);
     expect(request({ ballSectionOffsetPercent: '30' }).spec?.section).toEqual({ type: 'horizontal', offsetPercent: 30 });
     expect(labels(groupOf('Переріз'))).toEqual([
-      'Тип перерізу',
       'Зміщення від центра',
+      'Обирати на моделі',
+      'Прибрати переріз',
       'Додати паралельний переріз',
       'Розсунути частини',
       'Січна пластина',
@@ -62,10 +63,11 @@ describe('a second parallel plane of the ball', () => {
   it('shows both planes by their identity, the way back, and three parts in the specification', () => {
     const group = groupOf('Переріз', { ballSectionSecondOffsetPercent: '40' }, { ballSecondCut: true });
     expect(labels(group)).toEqual([
-      'Тип перерізу',
       'Перший переріз: зміщення від центра',
       'Другий переріз: зміщення від центра',
       'Прибрати другий переріз',
+      'Обирати на моделі',
+      'Прибрати переріз',
       'Розсунути частини',
       'Січна пластина',
       'Січна пластина доступна лише з одним перерізом.',

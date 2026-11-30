@@ -1,4 +1,4 @@
-import { defaultModelSpecs, REGULAR_POLYHEDRON_KINDS, type RegularPolyhedronKind } from '@diploma-3d/schema';
+import { defaultModelSpecs, REGULAR_POLYHEDRON_KINDS, type RegularPolyhedronKind } from '@stereometry-3d/schema';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { type GeometryKernel, loadGeometryKernel } from '../kernel.ts';
 import {

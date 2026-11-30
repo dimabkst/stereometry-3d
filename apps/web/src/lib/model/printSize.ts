@@ -3,7 +3,7 @@ import { validatePrintSize } from './parameters.ts';
 import { safeLocalStorage } from './storage.ts';
 
 /** A browser setting of the editor, beside the theme: the last valid print size, shared by every shape. */
-export const PRINT_SIZE_STORAGE_KEY = 'diploma-3d.print-size-mm';
+export const PRINT_SIZE_STORAGE_KEY = 'stereometry-3d.print-size-mm';
 
 /**
  * The stored print size as field text, or undefined when there is none, it is no longer valid, or storage is

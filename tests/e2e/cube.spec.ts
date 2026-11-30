@@ -9,6 +9,7 @@ import {
   modelViewer,
   openAllSections,
   previewViewport,
+  sectionStatus,
   shapeSelect,
 } from './helpers.ts';
 
@@ -37,8 +38,9 @@ test('cube: selection, interactive preview and a valid 80 mm 3MF download', asyn
   await expect(dimensionsLine(page)).toHaveText('Габарити: 80 × 80 × 80 мм');
   // Fixed proportions need no groups of their own: one line instead of parameters or a measurements table, and only the
   // optional section, collapsed.
-  await expect(page.getByText('Усі ребра рівні, грані — квадрати. Пропорції фіксовані.')).toBeVisible();
-  await expect(page.locator('summary')).toHaveText([/^Переріз\s*немає/]);
+  await expect(page.getByText('Усі ребра рівні, грані — квадрати. Пропорції фіксовані.').first()).toBeVisible();
+  await expect(page.locator('summary')).toHaveCount(0);
+  await expect(sectionStatus(page)).toHaveText(/^Переріз\s*немає/);
   await expect(page.getByRole('slider')).toHaveCount(0);
 
   const { fileName, measurements } = await downloadThreeMf(page);
@@ -56,7 +58,8 @@ test('cube: a failed geometry module download shows an error and can be retried'
   await page.route(WASM_REQUEST, (route) => route.abort());
   await page.goto('/');
 
-  await expect(page.getByRole('alert')).toContainText('Не вдалося завантажити геометричний модуль');
+  // Said once among the problems beside the preview, with the way to try again.
+  await expect(page.getByRole('status', { name: 'Проблеми моделі' })).toContainText('Не вдалося завантажити геометричний модуль');
   await expect(downloadButton(page)).toBeDisabled();
 
   await page.unroute(WASM_REQUEST);

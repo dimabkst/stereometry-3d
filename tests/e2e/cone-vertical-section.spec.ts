@@ -4,29 +4,33 @@ import { readThreeMf } from '../../packages/engine/src/export/three-mf.test-help
 import { findMeshDefects, type MeshMeasurements, measureMesh } from '../../packages/engine/src/mesh.ts';
 import {
   collectErrors,
+  coneCut,
   dimensionsLine,
+  figureField,
   type ModelViewerElement,
   modelViewer,
   openAllSections,
   openSection,
   parameterSection,
   previewViewport,
+  resetButton,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
 const OFFSET = 'Зміщення від осі';
 
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
-const slider = (page: Page, label: string) => page.getByRole('slider', { name: `${label}: повзунок`, exact: true });
-const separation = (page: Page) => page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
+const slider = (page: Page, label: string) => shown(page, page.getByRole('slider', { name: `${label}: повзунок`, exact: true }));
+const separation = (page: Page) => shown(page, page.getByRole('checkbox', { name: 'Розсунути частини', exact: true }));
 
 async function chooseCut(page: Page): Promise<void> {
   await page.goto('/');
   await shapeSelect(page).selectOption({ label: 'Конус' });
   await openAllSections(page);
   await openSection(page, 'Переріз');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Вертикальний' });
+  await coneCut(page, 'Вертикальний');
   await openAllSections(page);
 }
 
@@ -64,14 +68,9 @@ test('cone: a vertical section starts axial, gives two equal halves standing on 
   const errors = collectErrors(page);
   await chooseCut(page);
   await expectReady(page);
-  expect(await entry(page, 'Тип перерізу').locator('option').allTextContents()).toEqual([
-    'Без перерізу',
-    'Паралельно основі',
-    'Вертикальний',
-    'Похилий',
-    'Через вершину',
-  ]);
-  await expect(entry(page, OFFSET)).toHaveValue('0');
+  // Since stage 8 the cone has its section builder, no list of section types.
+  await expect(page.getByLabel('Тип перерізу', { exact: true })).toHaveCount(0);
+  await expect(await entry(page, OFFSET)).toHaveValue('0');
   const { names, objects } = await download(page);
   expect(names).toEqual(['cone-part-1', 'cone-part-2']);
   const [a, b] = objects as [MeshMeasurements, MeshMeasurements];
@@ -79,7 +78,7 @@ test('cone: a vertical section starts axial, gives two equal halves standing on 
   for (const part of [a, b]) {
     expect(part.size).toEqual([expect.closeTo(80, 1), expect.closeTo(40, 1), expect.closeTo(80, 1)]);
   }
-  await entry(page, OFFSET).fill('50');
+  await (await entry(page, OFFSET)).fill('50');
   await expectReady(page);
   const off = await download(page);
   const [larger, smaller] = off.objects as [MeshMeasurements, MeshMeasurements];
@@ -90,20 +89,22 @@ test('cone: a vertical section starts axial, gives two equal halves standing on 
   expect(errors).toEqual([]);
 });
 
-test('its offset moves in steps of 5 up to ±80 %, and a typed value stays within the same bounds', async ({ page }) => {
+test('its offset moves in steps of 5 over the radius; beyond ±80 % a print limit is said beside the builder', async ({
+  page,
+}) => {
   await chooseCut(page);
   await expectReady(page);
   await page.getByRole('button', { name: `${OFFSET}: збільшити`, exact: true }).click();
-  await expect(entry(page, OFFSET)).toHaveValue('5');
-  await slider(page, OFFSET).focus();
+  await expect(await entry(page, OFFSET)).toHaveValue('5');
+  await (await slider(page, OFFSET)).focus();
   await page.keyboard.press('End');
-  await expect(entry(page, OFFSET)).toHaveValue('80');
+  await expect(await entry(page, OFFSET)).toHaveValue('100');
   await page.keyboard.press('Home');
-  await expect(entry(page, OFFSET)).toHaveValue('-80');
-  await entry(page, OFFSET).fill('81');
-  await expect(page.getByText(/від -80 % до 80 %/)).toBeVisible();
-  await expect(partsButton(page)).toBeDisabled();
-  await entry(page, OFFSET).fill('-12,5');
+  await expect(await entry(page, OFFSET)).toHaveValue('-100');
+  await (await entry(page, OFFSET)).fill('81');
+  await expect(page.locator('#cone-builder-limit')).toContainText(/від -80 % до 80 %/);
+  await expect(page.getByRole('button', { name: /^Завантажити (частини · )?3MF$/ })).toBeDisabled();
+  await (await entry(page, OFFSET)).fill('-12,5');
   await expectReady(page);
 });
 
@@ -120,16 +121,16 @@ for (const [connector, count, objectCount] of [
     const errors = collectErrors(page);
     await chooseCut(page);
     await expectReady(page);
-    await entry(page, 'Тип кріплення').selectOption({ label: connector });
-    if (count !== undefined) await entry(page, 'Кількість').selectOption({ label: count });
+    await (await figureField(page, 'Тип кріплення')).selectOption({ label: connector });
+    if (count !== undefined) await (await entry(page, 'Кількість')).selectOption({ label: count });
     await expectReady(page);
     expect((await download(page)).objects).toHaveLength(objectCount);
-    await entry(page, OFFSET).fill('25');
+    await (await entry(page, OFFSET)).fill('25');
     await expectReady(page);
     expect((await download(page)).objects).toHaveLength(objectCount);
     await openSection(page, 'Нахил');
-    await entry(page, 'Зміщення вершини').fill('1');
-    await entry(page, OFFSET).fill('-10');
+    await (await entry(page, 'Зміщення вершини')).fill('1');
+    await (await entry(page, OFFSET)).fill('-10');
     await expectReady(page);
     expect((await download(page)).objects).toHaveLength(objectCount);
     expect(errors).toEqual([]);
@@ -139,56 +140,50 @@ for (const [connector, count, objectCount] of [
 test('a hole too deep for the curved side keeps its settings, explains itself and blocks the export', async ({ page }) => {
   await chooseCut(page);
   await expectReady(page);
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Виступ і отвір' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Виступ і отвір' });
   await expectReady(page);
-  await entry(page, 'Висота виступу, мм').fill('28');
+  await (await entry(page, 'Висота виступу, мм')).fill('28');
   await expect(
-    parameterSection(page, 'Кріплення')
-      .getByText(/Під дном отвору у частині 2/)
-      .first(),
+    (await shown(page, parameterSection(page, 'Кріплення'))).getByText(/Під дном отвору у частині 2/).first(),
   ).toBeVisible();
-  await expect(
-    parameterSection(page, 'Кріплення')
-      .getByText(/Зараз допустимо/)
-      .first(),
-  ).toBeVisible();
+  await expect((await shown(page, parameterSection(page, 'Кріплення'))).getByText(/Зараз допустимо/).first()).toBeVisible();
   await expect(partsButton(page)).toBeDisabled();
-  await expect(entry(page, 'Висота виступу, мм')).toHaveValue('28');
-  await expect(entry(page, 'Тип кріплення')).toHaveValue('plug');
-  await entry(page, 'Висота виступу, мм').fill('10');
+  await expect(await entry(page, 'Висота виступу, мм')).toHaveValue('28');
+  await expect(await figureField(page, 'Тип кріплення')).toHaveValue('plug');
+  await (await entry(page, 'Висота виступу, мм')).fill('10');
   await expectReady(page);
 });
 
 test('where no value fits the controls say so, and smooth surfaces remain', async ({ page }) => {
   await chooseCut(page);
-  await entry(page, 'Найбільший габарит').fill('20');
-  await entry(page, OFFSET).fill('80');
+  await (await entry(page, 'Найбільший габарит')).fill('20');
+  await (await entry(page, OFFSET)).fill('80');
   await expectReady(page, '20 × 20 × 20 мм');
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Виступ і отвір' });
-  await expect(parameterSection(page, 'Кріплення').getByText(/^Кріплення не вміщується/)).toBeVisible();
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Виступ і отвір' });
+  await expect((await shown(page, parameterSection(page, 'Кріплення'))).getByText(/^Кріплення не вміщується/)).toBeVisible();
   // The cut stays in view, but the file would not hold what the group promises.
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
-  await expect(entry(page, 'Висота виступу, мм')).toHaveCount(0);
+  await expect(page.getByLabel('Висота виступу, мм', { exact: true })).toHaveCount(0);
   await expect(partsButton(page)).toBeDisabled();
-  await page.getByRole('button', { name: 'Обрати «Без кріплення»', exact: true }).click();
-  await expect(entry(page, 'Тип кріплення')).toHaveValue('none');
+  await (await shown(page, page.getByRole('button', { name: 'Обрати «Без кріплення»', exact: true }))).click();
+  await expect(await figureField(page, 'Тип кріплення')).toHaveValue('none');
   await expectReady(page, '20 × 20 × 20 мм');
   expect((await download(page)).objects).toHaveLength(2);
 });
 
 test('a new maximum dimension keeps the percentage; a reset restores 0 and keeps the size', async ({ page }) => {
   await chooseCut(page);
-  await entry(page, OFFSET).fill('25');
+  await (await entry(page, OFFSET)).fill('25');
   await expectReady(page);
-  await entry(page, 'Найбільший габарит').fill('160');
+  await (await entry(page, 'Найбільший габарит')).fill('160');
   await expectReady(page, '160 × 160 × 160 мм');
-  await expect(entry(page, OFFSET)).toHaveValue('25');
-  await page.getByRole('button', { name: 'Скинути параметри фігури' }).click();
-  await expect(entry(page, 'Найбільший габарит')).toHaveValue('160');
-  await expect(entry(page, 'Тип перерізу')).toHaveValue('none');
-  await entry(page, 'Тип перерізу').selectOption({ label: 'Вертикальний' });
+  await expect(await entry(page, OFFSET)).toHaveValue('25');
+  await (await resetButton(page)).click();
+  await expect(await entry(page, 'Найбільший габарит')).toHaveValue('160');
+  await expect(page.getByRole('button', { name: 'Додати переріз', exact: true })).toBeVisible();
+  await coneCut(page, 'Вертикальний');
   await openAllSections(page);
-  await expect(entry(page, OFFSET)).toHaveValue('0');
+  await expect(await entry(page, OFFSET)).toHaveValue('0');
 });
 
 test('separating moves part 2 along the normal, or lifts the tongue’s part straight up past the groove, only in the preview', async ({
@@ -200,24 +195,28 @@ test('separating moves part 2 along the normal, or lifts the tongue’s part str
   const apart = await viewerSize(page);
   expect(apart[2]).toBeGreaterThan(90);
   expect(apart[1]).toBeLessThan(82);
-  await separation(page).uncheck();
+  await (await separation(page)).uncheck();
   await expect.poll(async () => (await viewerSize(page))[2]).toBeLessThan(82);
-  await separation(page).check();
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Ластівчин хвіст' });
+  await (await separation(page)).check();
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Ластівчин хвіст' });
   await expectReady(page);
   await expect.poll(async () => (await viewerSize(page))[1], { timeout: 30_000 }).toBeGreaterThan(100);
   expect((await viewerSize(page))[2]).toBeLessThan(82);
-  await parameterSection(page, 'Кріплення').getByText('Як працює кріплення?').click();
-  await expect(parameterSection(page, 'Кріплення').getByText(/Щоб скласти модель, опустіть частину з виступом/)).toBeVisible();
-  await expect(parameterSection(page, 'Кріплення').getByText(/помітна виїмка для входу в паз/)).toBeVisible();
+  await (await shown(page, parameterSection(page, 'Кріплення'))).getByText('Як працює кріплення?').click();
+  await expect(
+    (await shown(page, parameterSection(page, 'Кріплення'))).getByText(/Щоб скласти модель, опустіть частину з виступом/),
+  ).toBeVisible();
+  await expect(
+    (await shown(page, parameterSection(page, 'Кріплення'))).getByText(/помітна виїмка для входу в паз/),
+  ).toBeVisible();
   expect((await download(page)).objects).toHaveLength(2);
 });
 
 test('on a narrow phone every field is reachable and the page fits', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await chooseCut(page);
-  await entry(page, 'Тип кріплення').selectOption({ label: 'Знімні штифти' });
-  await entry(page, 'Кількість').selectOption({ label: '2' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Знімні штифти' });
+  await (await entry(page, 'Кількість')).selectOption({ label: '2' });
   for (const label of [
     OFFSET,
     'Діаметр вихідного кола, мм',
@@ -226,9 +225,9 @@ test('on a narrow phone every field is reachable and the page fits', async ({ pa
     'Збільшення отворів частини 1, мм',
     'Збільшення отворів частини 2, мм',
   ]) {
-    await slider(page, label).scrollIntoViewIfNeeded();
-    await expect(slider(page, label)).toBeInViewport();
-    await expect(entry(page, label)).toBeVisible();
+    await (await slider(page, label)).scrollIntoViewIfNeeded();
+    await expect(await slider(page, label)).toBeInViewport();
+    await expect(await entry(page, label)).toBeVisible();
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });

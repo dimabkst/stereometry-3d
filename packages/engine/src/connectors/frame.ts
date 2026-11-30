@@ -10,14 +10,14 @@ import {
   SECTION_PLATE_THICKNESS_LIMITS,
   SECTION_POSITION_LIMITS,
   type Section,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import type { Manifold, Mat4 } from 'manifold-3d';
 import { GeometryError } from '../errors.ts';
 import { cross, dot, length, type Vec3 } from '../mesh.ts';
 import { cosSinDeg } from '../shapes/angle.ts';
 import { ballCentreMm, ballInradiusMm, ballPolyhedron, ballRadiusMm } from '../shapes/ball.ts';
 import { circularSegments, type RoundShape, roundDimensionsMm } from '../shapes/round.ts';
-import { type BoxCut, type BoxLikeShape, boxSection, isBoxShape } from './box.ts';
+import { type BoxCut, type BoxLikeShape, boxPlateSection, boxSection, isBoxShape } from './box.ts';
 import { type LinkedPlanes, linkedPlaneCut } from './linked.ts';
 
 /**
@@ -237,6 +237,11 @@ interface PlateFields {
    * plate's outline is this grown by the margin.
    */
   readonly slab: { readonly u: FrameExtent; readonly v: FrameExtent };
+  /**
+   * The points `slab` is the extent of, where they are known: both faces' contours and the solid's corners between them, whose
+   * convex hull within the plane a polyhedron's plate follows.
+   */
+  readonly slabPoints?: readonly Vec3[];
   /** The height of the plane the uncut solid stands on, its lowest level: no part of the plate may reach below it. */
   readonly standingLevel: number;
 }
@@ -277,11 +282,25 @@ export interface CylinderPlateSection extends FacetedSection, PlateFields {
   readonly interfaces: { readonly lower: CylinderFaceSection; readonly upper: CylinderFaceSection };
 }
 
+/**
+ * A section of a solid with named vertices with a section plate, as a cylinder's (see `CylinderPlateSection`): frame, contour
+ * and faces of the middle plane, the interfaces read off the polyhedron at the plate's two faces. Beside a second plane,
+ * `middle` is the part between the two plates: the planes' distance less the plates' two halves on its side.
+ */
+export interface BoxPlateSection extends Omit<BoxSection, 'type'>, PlateFields {
+  readonly type: 'box-plate';
+  readonly baseType: 'box-section';
+  readonly interfaces: { readonly lower: BoxSection; readonly upper: BoxSection };
+}
+
 /** A cut with a section plate, of any solid that offers one. */
-export type PlateSection = ConePlateSection | BallPlateSection | CylinderPlateSection;
+export type PlateSection = ConePlateSection | BallPlateSection | CylinderPlateSection | BoxPlateSection;
 
 export const isPlateSection = (section: SolidSection): section is PlateSection =>
-  section.type === 'cone-plate' || section.type === 'ball-plate' || section.type === 'cylinder-plate';
+  section.type === 'cone-plate' ||
+  section.type === 'ball-plate' ||
+  section.type === 'cylinder-plate' ||
+  section.type === 'box-plate';
 
 /** The cut a section was read off: a plate's or a plate face's own cut, or the section's type. */
 export const cutTypeOf = (section: SolidSection): string => ('baseType' in section ? section.baseType : section.type);
@@ -302,7 +321,8 @@ export type SolidSection =
   | ConePlateSection
   | BallPlateSection
   | CylinderFaceSection
-  | CylinderPlateSection;
+  | CylinderPlateSection
+  | BoxPlateSection;
 
 /** Whether the section was read off the actual solid's faces. */
 export const isFaceted = (section: SolidSection): section is SolidSection & FacetedSection => 'faces' in section;
@@ -743,6 +763,18 @@ function axisParallelAxes({ height, offset: d }: { height: number; offset: numbe
   return { n, u, v: cross(u, n), toward: dot(n, [cos, sin, 0]), w: [cos, sin, 0] as Vec3 };
 }
 
+/**
+ * A cone's plane parallel to its axis SO and not through S, as a cylinder's: its base-plane line moved along w, swept along SO; see
+ * `axisParallelAxes`. Read off the faces like the cone's other planes, its entrance uphill along SO, at +u.
+ */
+export function coneAxisParallelSection(shape: ConeShape, scale: PhysicalScale, cut: AxisParallelCut): ConeObliqueSection {
+  const dimensions = roundDimensionsMm(shape, scale);
+  const { n, u, v, toward } = axisParallelAxes(dimensions, cut.offsetDirectionDeg);
+  const offset = sectionOffsetMm(cut.offsetPercent, dimensions.radius) * toward;
+  const section = facetedSection(conePolyhedron(dimensions), { n, u, v }, offset, dimensions.radius);
+  return { ...section, type: 'cone-oblique', anchor: section.frame.origin, throughApex: false };
+}
+
 /** A cylinder's plane parallel to its axis, as built; see `AxisParallelCylinderSection`. */
 export function axisParallelCylinderSection(
   shape: CylinderShape,
@@ -804,10 +836,11 @@ export function clippedPolygon(polygon: readonly Vec3[], normal: Vec3, offset: n
 /**
  * How far a plane parallel to the axis may move its base-plane line from the base's centre along this direction, in percent of
  * the radius: the rule of a vertical cut, measured along the plane's normal, where each part reaches (n·w) times as far as the
- * line moves. Every horizontal section is the base polygon moved along the axis's lean, so the parts reach as far along n as the
- * base polygon reaches along w; the polygon is centrally symmetric, so the range is ±this. Zero for a solid too small.
+ * line moves. Every horizontal section of a cylinder is the base polygon moved along the axis's lean, and a cone's apex lies on
+ * the axis, n·S = n·O, so the parts reach as far along n as the base polygon reaches along w; the polygon is centrally
+ * symmetric, so the range is ±this. Zero for a solid too small.
  */
-export function axisParallelOffsetLimitPercent(shape: CylinderShape, scale: PhysicalScale, directionDeg: number): number {
+export function axisParallelOffsetLimitPercent(shape: RoundShape, scale: PhysicalScale, directionDeg: number): number {
   const dimensions = roundDimensionsMm(shape, scale);
   const { toward, w } = axisParallelAxes(dimensions, directionDeg);
   const reach = Math.max(...basePolygon(dimensions.radius).map(([x, y]) => x * w[0] + y * w[1]));
@@ -861,7 +894,7 @@ function coneCut(shape: ConeShape, scale: PhysicalScale, cut: PlaneCut): ConeCut
   if (typeof cut !== 'number' && 'first' in cut) return pairedSection(shape, scale, cut, (first) => coneCut(shape, scale, first));
   if (typeof cut === 'number') return coneSection(shape, scale, cut);
   if ('box' in cut) throw new GeometryError('Only a cube or parallelepiped takes this section.');
-  if ('offsetDirectionDeg' in cut) throw new GeometryError('A cone offers no plane parallel to its axis but the vertical one.');
+  if ('offsetDirectionDeg' in cut) return coneAxisParallelSection(shape, scale, cut);
   if ('linked' in cut) throw new GeometryError('Only a cylinder takes planes through a shared generatrix.');
   return 'offsetPercent' in cut ? coneVerticalSection(shape, scale, cut.offsetPercent) : coneObliqueSection(shape, scale, cut);
 }
@@ -898,6 +931,9 @@ export function planeOfSection(section: SolidSection): { readonly normal: Vec3; 
 }
 
 /** How far the whole solid reaches along a direction: its polyhedron's least and greatest n·x. */
+/** The round solid's extent along a normal, of its polygonal solid as it is cut: what a second plane's percentage is of. */
+export const roundExtentAlong = (shape: RoundShape, scale: PhysicalScale, n: Vec3): FrameExtent => extentAlong(shape, scale, n);
+
 function extentAlong(shape: RoundShape, scale: PhysicalScale, n: Vec3): FrameExtent {
   const dimensions = roundDimensionsMm(shape, scale);
   const { vertices } = shape.kind === 'cone' ? conePolyhedron(dimensions) : cylinderPolyhedron(dimensions);
@@ -1037,7 +1073,7 @@ export function cylinderPlateSection(shape: CylinderShape, scale: PhysicalScale,
   const centre = cylinderFaceSection(shape, scale, planeOfPlateCut(cut));
   return {
     ...centre,
-    ...facetedPlate(cylinderPolyhedron(dimensions), centre, cut, dimensions.radius),
+    ...facetedPlate(cylinderPolyhedron(dimensions), centre, cut.plate, dimensions.radius),
     type: 'cylinder-plate',
     baseType: centre.baseType,
   };
@@ -1048,17 +1084,17 @@ export function cylinderPlateSection(shape: CylinderShape, scale: PhysicalScale,
  * plate's face, its identity kept; the slab, from both faces' contours and the solid's corners between them, which hold every
  * extreme point of the solid there; and the plane the solid stands on, its lowest corner's.
  */
-function facetedPlate<S extends FacetedSection>(
+export function facetedPlate<S extends FacetedSection>(
   polyhedron: Polyhedron,
   centre: S,
-  cut: PlateCut,
+  plate: { readonly thicknessMm: number; readonly marginMm: number },
   radius: number,
 ): PlateFields & { readonly interfaces: { readonly lower: S; readonly upper: S } } {
   const { n, u, v } = centre.frame;
   // + 0 turns −0 into 0, as for a normal written out.
   const flipped: Vec3 = [-n[0] + 0, -n[1] + 0, -n[2] + 0];
   const middle = centre.plane.offset;
-  const halfThickness = cut.plate.thicknessMm / 2;
+  const halfThickness = plate.thicknessMm / 2;
   // n·x = −(m − T/2) is the plane n·x = m − T/2 with its normal into part 1 or the lower part.
   const interfaces = {
     lower: {
@@ -1068,11 +1104,13 @@ function facetedPlate<S extends FacetedSection>(
     upper: { ...centre, ...facetedSection(polyhedron, { n, u, v }, middle + halfThickness, radius) },
   };
   const between = polyhedron.vertices.filter((vertex) => Math.abs(dot(n, vertex) - middle) <= halfThickness);
+  const slabPoints = [...interfaces.lower.contour, ...interfaces.upper.contour, ...between];
   return {
     halfThickness,
-    margin: cut.plate.marginMm,
+    margin: plate.marginMm,
     interfaces,
-    slab: slabExtent([...interfaces.lower.contour, ...interfaces.upper.contour, ...between], centre.frame),
+    slab: slabExtent(slabPoints, centre.frame),
+    slabPoints,
     standingLevel: Math.min(...polyhedron.vertices.map((vertex) => vertex[2])),
   };
 }
@@ -1103,7 +1141,7 @@ export function conePlateSection(shape: ConeShape, scale: PhysicalScale, cut: Pl
   const centre = coneCut(shape, scale, planeOfPlateCut(cut));
   return {
     ...centre,
-    ...facetedPlate(conePolyhedron(dimensions), centre, cut, dimensions.radius),
+    ...facetedPlate(conePolyhedron(dimensions), centre, cut.plate, dimensions.radius),
     type: 'cone-plate',
     baseType: centre.type,
   };
@@ -1113,7 +1151,8 @@ export function conePlateSection(shape: ConeShape, scale: PhysicalScale, cut: Pl
 export function plateSection(shape: SectionedShape, scale: PhysicalScale, cut: PlateCut): PlateSection {
   if (shape.kind === 'cone') return conePlateSection(shape, scale, cut);
   if (shape.kind === 'ball') return ballPlateSection(scale, cut);
-  if (isBoxShape(shape)) throw new GeometryError('A cube, parallelepiped or prism takes no section plate.');
+  // A polyhedron's plate lies on its own cut, see `boxPlateSection`.
+  if (isBoxShape(shape)) throw new GeometryError('A solid with named vertices takes its plate on its own section.');
   return cylinderPlateSection(shape, scale, cut);
 }
 
@@ -1422,8 +1461,12 @@ export const facesOfPart = ({ faces }: FacetedSection, part: 'negative' | 'posit
  */
 export const cutOfSection = (section: Section): SolidCut => {
   if (isBoxSectionSpec(section)) {
-    const { connector: _connector, atSecond, ...box } = section as typeof section & { readonly atSecond?: true };
-    return { box: box as BoxSectionSpec, ...(atSecond === true ? { atSecond } : {}) };
+    const { connector: _connector, atSecond, plate, ...box } = section as typeof section & { readonly atSecond?: true };
+    return {
+      box: box as BoxSectionSpec,
+      ...(atSecond === true ? { atSecond } : {}),
+      ...(plate === undefined ? {} : { plate: { thicknessMm: plate.thicknessMm, marginMm: plate.marginMm } }),
+    };
   }
   const plane = planeCutOf(section);
   if (isRoundPairSpec(section)) {
@@ -1471,12 +1514,10 @@ const planeCutOf = (section: Section): PlaneCut => {
     }
     case 'parallel-to-bases':
       return section.positionPercent;
-    case 'face-parallel':
-    case 'longitudinal':
-    case 'through-apex':
-    case 'through-line':
     case 'inclined':
       throw new GeometryError('A section of a solid with named vertices has no plane of a round solid.');
+    case 'construction':
+      throw new GeometryError('A construction is cut as the section its planes resolve to.');
   }
 };
 
@@ -1487,7 +1528,7 @@ export type SectionedShape = RoundShape | BallShape | BoxLikeShape;
 export function solidCut(shape: SectionedShape, scale: PhysicalScale, cut: SolidCut): SolidSection {
   if (isBoxShape(shape)) {
     if (typeof cut === 'number' || !('box' in cut)) throw new GeometryError('A cube or parallelepiped takes its own sections.');
-    return boxSection(shape, scale, cut);
+    return cut.plate === undefined ? boxSection(shape, scale, cut) : boxPlateSection(shape, scale, cut);
   }
   if (typeof cut !== 'number' && 'box' in cut) throw new GeometryError('Only a cube or parallelepiped takes this section.');
   if (isPlateCut(cut)) return plateSection(shape, scale, cut);

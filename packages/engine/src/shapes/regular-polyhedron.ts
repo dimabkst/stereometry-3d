@@ -1,4 +1,4 @@
-import type { PhysicalScale, RegularPolyhedronKind } from '@diploma-3d/schema';
+import type { PhysicalScale, RegularPolyhedronKind } from '@stereometry-3d/schema';
 import type { Manifold } from 'manifold-3d';
 import { GeometryError } from '../errors.ts';
 import type { GeometryKernel } from '../kernel.ts';

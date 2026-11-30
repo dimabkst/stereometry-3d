@@ -7,6 +7,7 @@ import {
   expectSizesClose,
   openAllSections,
   openSection,
+  sectionStatus,
   shapeSelect,
 } from './helpers.ts';
 
@@ -19,11 +20,13 @@ test('ball: a fixed 80 mm ball with no shape controls, only its optional section
   await shapeSelect(page).selectOption({ label: BALL });
   await openAllSections(page);
 
-  await expect(page.getByText('Суцільна куля. Пропорції фіксовані.')).toBeVisible();
+  await expect(page.getByText('Суцільна куля. Пропорції фіксовані.').first()).toBeVisible();
   await expect(page.getByRole('slider')).toHaveCount(0);
   await expect(page.getByLabel('Висота h', { exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Тип основи', { exact: true })).toHaveCount(0);
-  await expect(page.locator('details')).toHaveCount(1);
+  // The section is the ball's only setting: its entry, no group of its own to unfold.
+  await expect(page.locator('details')).toHaveCount(0);
+  await expect(sectionStatus(page)).toHaveText(/^Переріз\s*немає/);
   await expectPreviewOf(page, BALL_SUMMARY);
 
   const { fileName, measurements } = await downloadThreeMf(page);
@@ -60,7 +63,9 @@ test('ball: switching to and from parameterised shapes shows their own controls 
   expect(disabledRightAfterSwitch).toBe(true);
   await expectPreviewOf(page, BALL_SUMMARY);
   await expect(page.getByRole('slider')).toHaveCount(0);
-  await expect(page.locator('details')).toHaveCount(1);
+  // The section is the ball's only setting: its entry, no group of its own to unfold.
+  await expect(page.locator('details')).toHaveCount(0);
+  await expect(sectionStatus(page)).toHaveText(/^Переріз\s*немає/);
   expect((await downloadThreeMf(page)).fileName).toBe('ball.3mf');
 
   // Rapid switches end on a prism, whose own controls and file return.

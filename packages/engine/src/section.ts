@@ -1,4 +1,4 @@
-import type { ParallelSection } from '@diploma-3d/schema';
+import type { ParallelSection } from '@stereometry-3d/schema';
 import type { Box, Manifold } from 'manifold-3d';
 import { GeometryError } from './errors.ts';
 import type { Vec3 } from './mesh.ts';

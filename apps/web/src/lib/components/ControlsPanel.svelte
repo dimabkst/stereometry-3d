@@ -1,5 +1,5 @@
 <script lang="ts">
-import { tick } from 'svelte';
+import { tick, untrack } from 'svelte';
 import { formatSteppedDecimal } from '../decimal.ts';
 import { formatPhysical, shownText, storedText } from '../model/connectorScale.ts';
 import {
@@ -10,17 +10,16 @@ import {
   type ParameterKey,
   type ParameterTexts,
   type ParameterValues,
-  type PilotChoice,
   type TrapezoidAlignment,
 } from '../model/parameters.ts';
-import type { ConstructionField } from '../model/throughPoint.ts';
+import type { BuilderEvent, BuilderPanel } from '../model/planeBuilderView.ts';
 import type { TiltMode, TiltSolid } from '../model/tilt.ts';
 import {
   type ActionField,
-  type LinkedDiagramField,
   type NoteField,
   type NumericField,
   type PanelAction,
+  type ParameterField,
   type ParameterSection as Section,
   type ShapePanel,
   sectionNumberFields,
@@ -28,23 +27,18 @@ import {
   type TrapezoidGroup,
   trapezoidKindName,
 } from '../shapes.ts';
+import BuilderEditor from './BuilderEditor.svelte';
 import Button from './Button.svelte';
 import Checkbox from './Checkbox.svelte';
-import DiagonalConstruction from './DiagonalConstruction.svelte';
-import FaceConstruction from './FaceConstruction.svelte';
 import Field from './Field.svelte';
 import FieldDisclosure from './FieldDisclosure.svelte';
 import HelpToggle from './HelpToggle.svelte';
-import LinkedBaseDiagram from './LinkedBaseDiagram.svelte';
-import NormalConstruction from './NormalConstruction.svelte';
 import NumberField from './NumberField.svelte';
-import PairConstruction from './PairConstruction.svelte';
 import ParameterSection from './ParameterSection.svelte';
-import SectionSwatch from './SectionSwatch.svelte';
+import PlaneBuilder from './PlaneBuilder.svelte';
+import SectionBar from './SectionBar.svelte';
 import SegmentedControl from './SegmentedControl.svelte';
 import Select from './Select.svelte';
-import ThroughPointConstruction from './ThroughPointConstruction.svelte';
-import TraceConstruction from './TraceConstruction.svelte';
 
 let {
   panel,
@@ -60,9 +54,8 @@ let {
   onaction,
   onroundedit,
   onactivefield,
-  onconstruction,
-  onpilotchoice,
   oncancelpending,
+  onbuilder,
 }: {
   panel: ShapePanel;
   texts: ParameterTexts;
@@ -83,22 +76,10 @@ let {
   onroundedit: () => void;
   /** The control being hovered, or else focused, by its field's key; undefined for none. */
   onactivefield?: ((key: string | undefined) => void) | undefined;
-  /** Opens a field of the pilot's construction, or closes it; see `ThroughPointField`. */
-  onconstruction?: ((open: ConstructionField | undefined) => void) | undefined;
-  onpilotchoice?: ((choice: PilotChoice) => void) | undefined;
   oncancelpending?: (() => void) | undefined;
+  /** The cube's section builder's requests. */
+  onbuilder?: ((event: BuilderEvent) => void) | undefined;
 } = $props();
-
-/** Closing a group closes the construction inside it, and with it the model's picking. */
-function closeConstructionIn(section: Section) {
-  const open = section.fields.some(
-    (field) =>
-      ((field.type === 'through-point' || field.type === 'face-construction') && field.open !== undefined) ||
-      ((field.type === 'diagonal-construction' || field.type === 'normal-construction' || field.type === 'trace-construction') &&
-        field.open),
-  );
-  if (open) onconstruction?.(undefined);
-}
 
 // The control in use: hovered, or else focused. A diagram and the preview show what it changes.
 let hoveredField = $state<string>();
@@ -108,13 +89,11 @@ $effect(() => {
   onactivefield?.(activeField);
 });
 
-let sectionsElement = $state<HTMLElement | null>();
-
-// Followed on the groups as a whole: which control the pointer is over, and which has the focus, by its field's slot.
+// Followed on the panel as a whole, either screen: which control the pointer is over, and which has the focus, by its field's
+// slot.
 $effect(() => {
-  const element = sectionsElement;
-  // Unmounted, as for a solid with fixed proportions, the binding holds null.
-  if (element == null) return;
+  const element = panelElement;
+  if (element === undefined) return;
   // Removing a focused field while the panel updates fires its focusout within that update, where no state may change: every
   // change waits for the update to finish.
   const later = (change: () => void) => queueMicrotask(change);
@@ -145,10 +124,12 @@ let openSections = $state<Record<string, boolean>>({});
 // The same for the collapsed further fields within a group.
 let openDisclosures = $state<Record<string, boolean>>({});
 
-/** A figure chosen, also one chosen before: all its groups collapsed, their values and choices kept. */
+/** A figure chosen, also one chosen before: its parameters' screen, all its groups collapsed, their values and choices kept. */
 export function collapseGroups(): void {
   openSections = {};
   openDisclosures = {};
+  screen = 'figure';
+  leftFigure = 0;
 }
 
 /**
@@ -171,17 +152,224 @@ const hasError = (section: Section) =>
   sectionNumberFields(section).some((field) => errors[field.key] !== undefined) ||
   section.fields.some((field) => field.type === 'note' && field.tone === 'alert');
 
-/** Opens the group of the field, which may have been collapsed after the error appeared, and moves focus to it. */
+/**
+ * Opens the screen and the group of the field, which may have been collapsed after the error appeared, and moves focus to it.
+ */
 export async function focusField(key: ParameterKey): Promise<void> {
   const sections = panel.type === 'parameters' ? panel.sections : [];
   const owner = sections.find((section) => sectionNumberFields(section).some((field) => field.key === key));
-  if (owner !== undefined) openSections[owner.key] = true;
+  if (owner?.ownScreen === true) await toSection();
+  else await toFigure();
+  if (owner !== undefined && owner.ownScreen !== true) openSections[owner.key] = true;
   const disclosure = owner?.fields.find(
     (field) => field.type === 'disclosure' && field.fields.some((inner) => inner.type === 'number' && inner.key === key),
   );
   if (disclosure !== undefined) openDisclosures[disclosure.key] = true;
   await tick();
   document.getElementById(key)?.focus();
+}
+
+/**
+ * Opens a group and brings one of its fields into view with focus on its first control: the way from a problem said beside the
+ * preview to the controls that correct it, on the user's request alone.
+ */
+export async function revealField(sectionKey: string, fieldKey: string): Promise<void> {
+  if (sectionKey === sectionGroup?.key) await toSection();
+  else {
+    await toFigure();
+    openSections[sectionKey] = true;
+  }
+  await tick();
+  const slot = panelElement?.querySelector<HTMLElement>(`[data-field-key="${CSS.escape(fieldKey)}"]`);
+  slot?.scrollIntoView({ block: 'center' });
+  slot?.querySelector<HTMLElement>('select, input, button, textarea, [tabindex]')?.focus({ preventScroll: true });
+}
+
+/** The section builder's panel and its group, for solids that have one. */
+const builderSlot = $derived.by((): { readonly sectionKey: string; readonly builder: BuilderPanel } | undefined => {
+  if (panel.type !== 'parameters') return undefined;
+  for (const section of panel.sections)
+    for (const field of section.fields)
+      if (field.type === 'plane-builder') return { sectionKey: section.key, builder: field.panel };
+  return undefined;
+});
+
+/** The auxiliary construction's editor, in place of the overview while one is open. */
+const editing = $derived.by(() => {
+  const slot = builderSlot;
+  if (slot === undefined || !slot.builder.active || slot.builder.editor === undefined) return undefined;
+  return { builder: slot.builder, editor: slot.builder.editor };
+});
+
+type BarAction = { readonly label: string; readonly run: () => void };
+
+/**
+ * The section's own actions while its group is open or its construction's editor is: the picking's switch and the removal, kept
+ * in the bar above the scrolling so that neither moves as the group grows.
+ */
+type SectionBarState = {
+  readonly sectionKey: string;
+  readonly main: BarAction;
+  readonly remove: BarAction | undefined;
+  /** «Готово» while the picking is on, which leaving for the figure's parameters does first. */
+  readonly finish: (() => void) | undefined;
+};
+
+const sectionBar = $derived.by((): SectionBarState | undefined => {
+  const section = sectionGroup;
+  if (section === undefined) return undefined;
+  {
+    const builder = builderSlot?.sectionKey === section.key ? builderSlot.builder : undefined;
+    if (builder?.active === true) {
+      const on = !builder.picking;
+      const run = () => onbuilder?.({ kind: 'picking', on });
+      return {
+        sectionKey: section.key,
+        main: { label: on ? 'Обирати на моделі' : 'Готово', run },
+        remove: { label: 'Прибрати переріз', run: () => onbuilder?.({ kind: 'remove-section' }) },
+        finish: on ? undefined : run,
+      };
+    }
+    const actions = section.fields.filter((field): field is ActionField => field.type === 'action');
+    const main = actions.find((field) => field.sectionBar === 'main');
+    const remove = actions.find((field) => field.sectionBar === 'remove');
+    if (main !== undefined) {
+      const run = () => onaction(main.action);
+      return {
+        sectionKey: section.key,
+        main: { label: main.label, run },
+        remove: remove === undefined ? undefined : { label: remove.label, run: () => onaction(remove.action) },
+        finish: main.action === 'edit-done' ? run : undefined,
+      };
+    }
+  }
+  return undefined;
+});
+
+let panelElement = $state<HTMLElement>();
+let figureElement = $state<HTMLElement>();
+let scrollElement = $state<HTMLElement>();
+
+/**
+ * The sidebar's screen: the figure's parameters, or its section on a screen of its own. Navigation alone: entering the section's
+ * screen changes no picking; leaving it ends the picking, as «Готово» does, so that no tap on the model edits a section unseen.
+ */
+let screen = $state<'figure' | 'section'>('figure');
+/** The figure's screen's scroll as it was left, to come back to. */
+let leftFigure = 0;
+
+/** The section's group, shown on its own screen: the builder's, or the ball's. */
+const sectionGroup = $derived(
+  panel.type === 'parameters' ? panel.sections.find((section) => section.ownScreen === true) : undefined,
+);
+
+/** Whether the figure has a section now, and so the section's screen something to show. */
+const sectionExists = $derived(
+  sectionGroup !== undefined &&
+    ((builderSlot?.sectionKey === sectionGroup.key && builderSlot.builder.active) ||
+      sectionGroup.fields.some((field) => field.type === 'action' && field.sectionBar !== undefined)),
+);
+
+/** How a section is added where there is none: the builder's start, or the ball's own action. */
+function addSection(): void {
+  const group = sectionGroup;
+  if (group === undefined) return;
+  if (builderSlot?.sectionKey === group.key) onbuilder?.({ kind: 'start' });
+  else {
+    const add = group.fields.find((field): field is ActionField => field.type === 'action' && field.action === 'add-section');
+    if (add !== undefined) onaction(add.action);
+  }
+  // The section, made, opens on its screen, in its picking on the model, which adding it starts.
+  void toSection();
+}
+
+let sectionTitle = $state<HTMLElement>();
+
+/** The section's screen, from the figure's: the figure's scroll kept for the way back; the picking left as it is. */
+async function toSection(): Promise<void> {
+  if (screen === 'section') {
+    await toOverview();
+    return;
+  }
+  leftFigure = figureElement?.scrollTop ?? 0;
+  screen = 'section';
+  await tick();
+  if (panelElement !== undefined && panelElement.getBoundingClientRect().top < 0) panelElement.scrollIntoView({ block: 'start' });
+  sectionTitle?.focus({ preventScroll: true });
+}
+
+// Its section removed, its screen goes; the figure's parameters come back.
+let hadSection = untrack(() => sectionExists);
+$effect.pre(() => {
+  const now = sectionExists;
+  untrack(() => {
+    if (hadSection && !now && screen === 'section') void toFigure();
+    hadSection = now;
+  });
+});
+
+/** Where the overview was when an editor took its place: its scroll, the page's, and the control that opened the editor. */
+let leftOverview: { readonly top: number; readonly page: number; readonly opener: HTMLElement | undefined } | undefined;
+
+// Opening an editor remembers the overview; closing it brings the overview back as it was. The overview stays mounted, only
+// hidden, so that its groups and fields keep their own state meanwhile.
+$effect.pre(() => {
+  const open = editing !== undefined;
+  untrack(() => {
+    if (open && leftOverview === undefined) {
+      const active = document.activeElement;
+      leftOverview = {
+        top: scrollElement?.scrollTop ?? 0,
+        page: window.scrollY,
+        opener: active instanceof HTMLElement && scrollElement?.contains(active) ? active : undefined,
+      };
+      // In one column the page scrolls: the editor starts in view, below the section's bar.
+      void tick().then(() => {
+        if (panelElement !== undefined && panelElement.getBoundingClientRect().top < 0)
+          panelElement.scrollIntoView({ block: 'start' });
+      });
+    } else if (!open && leftOverview !== undefined) {
+      const left = leftOverview;
+      leftOverview = undefined;
+      void tick().then(() => {
+        if (scrollElement !== undefined) scrollElement.scrollTop = left.top;
+        window.scrollTo({ top: left.page });
+        if (left.opener?.isConnected === true) left.opener.focus({ preventScroll: true });
+      });
+    }
+  });
+});
+
+/**
+ * Back to the overview from an editor, the construction's draft kept, before a field of the overview is shown: from a circle
+ * point's editor first to the construction it was opened from, then from that.
+ */
+async function toOverview(): Promise<void> {
+  for (let step = 0; step < 2 && editing !== undefined; step += 1) {
+    onbuilder?.({ kind: 'editor-back' });
+    await tick();
+  }
+}
+
+let titleElement = $state<HTMLElement>();
+
+/**
+ * «← Параметри фігури»: the picking ended as «Готово» ends it, an editor's draft kept, and the figure's own parameters shown as
+ * they were left. The section, its conditions, constructions and drafts stay; its entry reopens its screen on them.
+ */
+async function toFigure(): Promise<void> {
+  if (screen === 'figure') return;
+  // The section's overview is not coming back: an editor closed on the way leaves no scroll of it to restore.
+  leftOverview = undefined;
+  sectionBar?.finish?.();
+  await tick();
+  await toOverview();
+  leftOverview = undefined;
+  screen = 'figure';
+  await tick();
+  if (figureElement !== undefined) figureElement.scrollTop = leftFigure;
+  if (panelElement !== undefined && panelElement.getBoundingClientRect().top < 0) panelElement.scrollIntoView({ block: 'start' });
+  titleElement?.focus({ preventScroll: true });
 }
 
 /** Centred when every offset is zero, moved otherwise; undefined while any is not valid, in either input mode. */
@@ -266,13 +454,6 @@ const alignments: readonly { readonly alignment: TrapezoidAlignment; readonly la
   </p>
 {/snippet}
 
-{#snippet diagramView(field: LinkedDiagramField)}
-  <LinkedBaseDiagram
-    diagram={field.diagram}
-    active={activeField === undefined ? [] : (field.affects[activeField] ?? [])}
-  />
-{/snippet}
-
 {#snippet actionView(field: ActionField)}
   <div class="group-actions">
     <Button
@@ -287,11 +468,127 @@ const alignments: readonly { readonly alignment: TrapezoidAlignment; readonly la
   </div>
 {/snippet}
 
-<aside class="controls-panel" aria-label="Налаштування моделі">
-  <div class="controls-scroll">
+{#snippet fieldView(field: ParameterField, state: 'centred' | 'moved' | undefined)}
+  <div class="field-slot" data-field-key={field.key}>
+  {#if field.type === 'plane-builder'}
+    <PlaneBuilder panel={field.panel} onevent={(event) => onbuilder?.(event)} />
+  {:else if field.type === 'choice'}
+    <Field label={field.label} forId={field.key}>
+      <Select id={field.key} bind:value={choices[field.key]} options={field.options} />
+    </Field>
+  {:else if field.type === 'note'}
+    {@render noteView(field)}
+  {:else if field.type === 'action'}
+    {@render actionView(field)}
+  {:else if field.type === 'disclosure'}
+    {@const disclosureKey = field.key}
+    <FieldDisclosure
+      id={`${field.key}-fields`}
+      label={field.label}
+      bind:open={() => openDisclosures[disclosureKey] ?? false, (open) => (openDisclosures[disclosureKey] = open)}
+    >
+      {#each field.fields as inner (inner.key)}
+        <div class="field-slot" data-field-key={inner.key}>
+        {#if inner.type === 'choice'}
+          <Field label={inner.label} forId={inner.key}>
+            <Select id={inner.key} bind:value={choices[inner.key]} options={inner.options} />
+          </Field>
+        {:else if inner.type === 'note'}
+          {@render noteView(inner)}
+        {:else if inner.type === 'action'}
+          {@render actionView(inner)}
+        {:else}
+          {@render numberField(inner)}
+        {/if}
+        </div>
+      {/each}
+    </FieldDisclosure>
+  {:else if field.type === 'toggle'}
+    <Checkbox
+      id={field.key}
+      label={field.label}
+      bind:checked={choices[field.key]}
+      disabled={field.disabled}
+      describedBy={field.describedBy}
+    />
+  {:else if field.type === 'tilt'}
+    <SegmentedControl
+      legend="Спосіб задання"
+      name={`${field.key}-mode`}
+      value={field.mode}
+      options={tiltModes(field)}
+      disabled={!field.canSwitch}
+      describedBy={field.canSwitch ? undefined : `${field.key}-mode-note`}
+      onchange={(mode) => ontiltmode(field.solid, mode)}
+    />
+    {#if !field.canSwitch}
+      <p class="group-status" id={`${field.key}-mode-note`}>
+        Перемкнути спосіб можна, коли висоту й поля нижче задано правильно.
+      </p>
+    {/if}
+    {#each field.fields as tiltField (tiltField.key)}
+      {@render numberField(tiltField)}
+    {/each}
+    <div class="group-actions">
+      <!-- Also enabled while a value is invalid: resetting is a way to correct it. -->
+      <Button variant="secondary" disabled={state === 'centred'} onclick={() => removeTilt(field)}>
+        {field.resetLabel}
+      </Button>
+    </div>
+  {:else if field.type === 'trapezoid'}
+    {@const sideRatio = values[field.fields[0].key]}
+    {@const kindName = trapezoidKindName(sideRatio, values[field.fields[2].key])}
+    {#each field.fields as trapezoidField (trapezoidField.key)}
+      {@render numberField(trapezoidField)}
+    {/each}
+    <div class="group-actions" role="group" aria-label="Вирівнювання сторони CD">
+      {#each alignments as { alignment, label } (alignment)}
+        <Button
+          variant="secondary"
+          disabled={alignment !== 'centre' && sideRatio === undefined}
+          onclick={() => alignSideB(field, alignment)}
+        >
+          {label}
+        </Button>
+      {/each}
+    </div>
+    <p class="group-status" aria-live="polite">{#if kindName !== undefined}Зараз: {kindName}{/if}</p>
+  {:else}
+    {@render numberField(field)}
+  {/if}
+  </div>
+{/snippet}
+
+{#snippet sectionEntry(section: Section)}
+  <!-- The section on a screen of its own: here only its entry, or the way to add one. -->
+  <div class="section-entry" data-field-key={section.key}>
+    {#if sectionExists}
+      <button type="button" class="entry-button" data-section-status onclick={() => toSection()}>
+        <span class="entry-title">{section.title}</span>
+        {#if hasError(section)}
+          <span class="entry-flag error">помилка</span>
+        {:else if section.status !== undefined}
+          <span class={['entry-flag', section.status.highlighted && 'highlighted']}>{section.status.text}</span>
+        {/if}
+        <svg class="entry-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
+      </button>
+    {:else}
+      <span class="entry-title" data-section-status>{section.title} <span class="entry-flag">немає</span></span>
+      <Button variant="secondary" onclick={addSection}>Додати переріз</Button>
+    {/if}
+  </div>
+{/snippet}
+
+<aside class="controls-panel" aria-label="Налаштування моделі" bind:this={panelElement}>
+  {#if screen === 'section' && sectionBar !== undefined}
+    {@const bar = sectionBar}
+    <div class="bar-slot"><SectionBar main={bar.main} remove={bar.remove} back={() => toFigure()} /></div>
+  {/if}
+  <!-- The figure's parameters: kept while the section's screen is shown, hidden, so that its groups and scroll stay as left. -->
+  <div class="controls-scroll" data-screen="figure" hidden={screen !== 'figure'} bind:this={figureElement}>
   <!-- Stays in view while the form scrolls, so the reset is one click away at any field. -->
   <div class="panel-header">
-    <h2 class="panel-title">Параметри фігури</h2>
+    <h2 class="panel-title" tabindex="-1" bind:this={titleElement}>Параметри фігури</h2>
     <!-- Solids with fixed proportions have nothing of their own to reset; the shared print size is never reset. -->
     {#if panel.type === 'parameters'}
       <Button variant="secondary" disabled={!canReset} aria-label="Скинути параметри фігури" onclick={onreset}>
@@ -305,8 +602,11 @@ const alignments: readonly { readonly alignment: TrapezoidAlignment; readonly la
   {:else}
     {#if panel.note !== undefined}<p class="note">{panel.note}</p>{/if}
     {#if panel.help !== undefined}<HelpToggle id="reference-help" help={panel.help} />{/if}
-    <div class="sections" bind:this={sectionsElement}>
+    <div class="sections">
       {#each panel.sections as section (section.key)}
+        {#if section.ownScreen === true}
+          {@render sectionEntry(section)}
+        {:else}
         {@const tilt = tiltOf(section)}
         {@const state = tilt === undefined ? undefined : offsetState(tilt)}
         <!-- The panel is rebuilt with every value, as the inclination's range follows the height. Reading only these
@@ -315,163 +615,50 @@ const alignments: readonly { readonly alignment: TrapezoidAlignment; readonly la
         {@const sectionKey = section.key}
         <ParameterSection
           title={section.title}
-          bind:open={
-            () => openSections[sectionKey] ?? false,
-            (open) => {
-              openSections[sectionKey] = open;
-              if (!open) closeConstructionIn(section);
-            }
-          }
+          bind:open={() => openSections[sectionKey] ?? false, (open) => (openSections[sectionKey] = open)}
           status={section.status?.text ?? (tilt === undefined || state === undefined ? undefined : tilt.status[state])}
           highlighted={section.status?.highlighted ?? state === 'moved'}
           invalid={hasError(section)}
         >
           {#each section.fields as field (field.key)}
-            <div class="field-slot" data-field-key={field.key}>
-            {#if field.type === 'linked-diagram'}
-              {@render diagramView(field)}
-            {:else if field.type === 'through-point'}
-              <ThroughPointConstruction
-                {field}
-                bind:texts
-                {values}
-                onopen={(open) => onconstruction?.(open)}
-                onchoice={(choice) => onpilotchoice?.(choice)}
-                oncancelpending={() => oncancelpending?.()}
-              />
-            {:else if field.type === 'diagonal-construction'}
-              <DiagonalConstruction
-                {field}
-                onopen={(open) => onconstruction?.(open)}
-                onchoice={(choice) => onpilotchoice?.(choice)}
-                oncancelpending={() => oncancelpending?.()}
-              />
-            {:else if field.type === 'trace-construction'}
-              <TraceConstruction
-                {field}
-                bind:texts
-                {values}
-                onopen={(open) => onconstruction?.(open)}
-                onchoice={(choice) => onpilotchoice?.(choice)}
-              />
-            {:else if field.type === 'pair-construction'}
-              <PairConstruction
-                {field}
-                onopen={(open) => onconstruction?.(open)}
-                onchoice={(choice) => onpilotchoice?.(choice)}
-              />
-            {:else if field.type === 'normal-construction'}
-              <NormalConstruction
-                {field}
-                onopen={(open) => onconstruction?.(open)}
-                onchoice={(choice) => onpilotchoice?.(choice)}
-                oncancelpending={() => oncancelpending?.()}
-              />
-            {:else if field.type === 'face-construction'}
-              <FaceConstruction
-                {field}
-                bind:texts
-                {values}
-                onopen={(open) => onconstruction?.(open)}
-                onchoice={(choice) => onpilotchoice?.(choice)}
-              />
-            {:else if field.type === 'section-mark'}
-              <p class="section-mark"><SectionSwatch tone={field.tone} /> {field.label}</p>
-            {:else if field.type === 'choice'}
-              <Field label={field.label} forId={field.key}>
-                <Select id={field.key} bind:value={choices[field.key]} options={field.options} />
-              </Field>
-            {:else if field.type === 'note'}
-              {@render noteView(field)}
-            {:else if field.type === 'action'}
-              {@render actionView(field)}
-            {:else if field.type === 'disclosure'}
-              {@const disclosureKey = field.key}
-              <FieldDisclosure
-                id={`${field.key}-fields`}
-                label={field.label}
-                bind:open={() => openDisclosures[disclosureKey] ?? false, (open) => (openDisclosures[disclosureKey] = open)}
-              >
-                {#each field.fields as inner (inner.key)}
-                  <div class="field-slot" data-field-key={inner.key}>
-                  {#if inner.type === 'choice'}
-                    <Field label={inner.label} forId={inner.key}>
-                      <Select id={inner.key} bind:value={choices[inner.key]} options={inner.options} />
-                    </Field>
-                  {:else if inner.type === 'note'}
-                    {@render noteView(inner)}
-                  {:else if inner.type === 'action'}
-                    {@render actionView(inner)}
-                  {:else}
-                    {@render numberField(inner)}
-                  {/if}
-                  </div>
-                {/each}
-              </FieldDisclosure>
-            {:else if field.type === 'toggle'}
-              <Checkbox
-                id={field.key}
-                label={field.label}
-                bind:checked={choices[field.key]}
-                disabled={field.disabled}
-                describedBy={field.describedBy}
-              />
-            {:else if field.type === 'tilt'}
-              <SegmentedControl
-                legend="Спосіб задання"
-                name={`${field.key}-mode`}
-                value={field.mode}
-                options={tiltModes(field)}
-                disabled={!field.canSwitch}
-                describedBy={field.canSwitch ? undefined : `${field.key}-mode-note`}
-                onchange={(mode) => ontiltmode(field.solid, mode)}
-              />
-              {#if !field.canSwitch}
-                <p class="group-status" id={`${field.key}-mode-note`}>
-                  Перемкнути спосіб можна, коли висоту й поля нижче задано правильно.
-                </p>
-              {/if}
-              {#each field.fields as tiltField (tiltField.key)}
-                {@render numberField(tiltField)}
-              {/each}
-              <div class="group-actions">
-                <!-- Also enabled while a value is invalid: resetting is a way to correct it. -->
-                <Button variant="secondary" disabled={state === 'centred'} onclick={() => removeTilt(field)}>
-                  {field.resetLabel}
-                </Button>
-              </div>
-            {:else if field.type === 'trapezoid'}
-              {@const sideRatio = values[field.fields[0].key]}
-              {@const kindName = trapezoidKindName(sideRatio, values[field.fields[2].key])}
-              {#each field.fields as trapezoidField (trapezoidField.key)}
-                {@render numberField(trapezoidField)}
-              {/each}
-              <div class="group-actions" role="group" aria-label="Вирівнювання сторони CD">
-                {#each alignments as { alignment, label } (alignment)}
-                  <Button
-                    variant="secondary"
-                    disabled={alignment !== 'centre' && sideRatio === undefined}
-                    onclick={() => alignSideB(field, alignment)}
-                  >
-                    {label}
-                  </Button>
-                {/each}
-              </div>
-              <p class="group-status" aria-live="polite">{#if kindName !== undefined}Зараз: {kindName}{/if}</p>
-            {:else}
-              {@render numberField(field)}
-            {/if}
-            </div>
+            {@render fieldView(field, state)}
           {/each}
           {#if section.help !== undefined}
             <HelpToggle id={`${section.key}-help`} help={section.help} />
           {/if}
         </ParameterSection>
+        {/if}
       {/each}
     </div>
   {/if}
   </div>
   </div>
+  <!-- The section's own screen: its settings alone, one scrolling area under the section's bar; an auxiliary construction's
+       editor takes its place while one is open. -->
+  {#if screen === 'section' && sectionGroup !== undefined}
+    {@const group = sectionGroup}
+    <div class="controls-scroll" data-screen="section" hidden={editing !== undefined} bind:this={scrollElement}>
+      <div class="panel-header" data-section-status>
+        <h2 class="panel-title" tabindex="-1" bind:this={sectionTitle}>{group.title}</h2>
+        {#if hasError(group)}
+          <span class="entry-flag error">помилка</span>
+        {:else if group.status !== undefined}
+          <span class={['entry-flag', group.status.highlighted && 'highlighted']}>{group.status.text}</span>
+        {/if}
+      </div>
+      <div class="panel-body section-screen">
+        {#each group.fields.filter((field) => field.type !== 'action' || field.sectionBar === undefined) as field (field.key)}
+          {@render fieldView(field, undefined)}
+        {/each}
+        {#if group.help !== undefined}
+          <HelpToggle id={`${group.key}-help`} help={group.help} />
+        {/if}
+      </div>
+    </div>
+    {#if editing !== undefined}
+      <BuilderEditor panel={editing.builder} editor={editing.editor} onevent={(event) => onbuilder?.(event)} />
+    {/if}
+  {/if}
 </aside>
 
 <style>
@@ -481,6 +668,7 @@ const alignments: readonly { readonly alignment: TrapezoidAlignment; readonly la
    * rounded outline. `clip`, unlike `hidden`, does not make the panel a scroll container.
    */
   .controls-panel {
+    --panel-gutter: var(--space-6);
     display: flex;
     flex-direction: column;
     align-self: start;
@@ -500,12 +688,23 @@ const alignments: readonly { readonly alignment: TrapezoidAlignment; readonly la
    * padding keeps the focus outline of the last control clear of the clipping edge; at the top, the header is first.
    */
   .controls-scroll {
-    --panel-gutter: var(--space-6);
     --panel-header-height: 3.75rem;
     min-height: 0;
     padding: 0 var(--panel-gutter) var(--space-1);
     overflow-y: var(--controls-overflow-y, visible);
     scrollbar-gutter: stable;
+  }
+
+  /*
+   * Above the scrolling, so it stays in place in two columns; in one column, where the page scrolls, it sticks to the top of the
+   * screen while the sidebar passes under it.
+   */
+  .bar-slot {
+    position: sticky;
+    z-index: 2;
+    top: 0;
+    flex: none;
+    background: var(--color-surface);
   }
 
   .note {
@@ -557,6 +756,78 @@ const alignments: readonly { readonly alignment: TrapezoidAlignment; readonly la
     border-bottom: 1px solid var(--color-border);
   }
 
+  /* The section's entry among the groups: a group's row, which opens a screen rather than unfolding. */
+  .section-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    min-height: 48px;
+    padding-block: var(--space-2);
+    border-top: 1px solid var(--color-border);
+    font-family: var(--font-heading);
+    font-size: var(--text-small);
+    font-variant-ligatures: none;
+  }
+
+  .entry-button {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 44px;
+    padding: 0;
+    color: var(--color-text);
+    background: none;
+    border: 0;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .entry-title {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .entry-flag {
+    color: var(--color-text-dim);
+    font-family: var(--font-heading);
+    font-size: var(--text-tiny);
+    font-variant-ligatures: none;
+  }
+
+  .entry-flag.highlighted {
+    color: var(--color-accent);
+  }
+
+  .entry-flag.error {
+    color: var(--color-error);
+  }
+
+  .entry-chevron {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: var(--color-text-dim);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.75;
+  }
+
+  .entry-button:hover .entry-chevron {
+    stroke: var(--color-text);
+  }
+
+  /* The section's settings as a group's body lays them out, on their own screen. */
+  .section-screen {
+    display: grid;
+    gap: var(--space-4);
+    padding-bottom: var(--space-6);
+  }
+
   /* A field's own markup takes its place in the group's layout; the slot only names the field for hover and focus. */
   .field-slot {
     display: contents;
@@ -568,14 +839,6 @@ const alignments: readonly { readonly alignment: TrapezoidAlignment; readonly la
     gap: var(--space-2);
   }
 
-  .section-mark {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin: 0;
-    color: var(--color-text);
-    font-size: var(--text-small);
-  }
 
   .group-status {
     margin: 0;
@@ -588,7 +851,7 @@ const alignments: readonly { readonly alignment: TrapezoidAlignment; readonly la
   }
 
   @media (max-width: 420px) {
-    .controls-scroll {
+    .controls-panel {
       --panel-gutter: var(--space-4);
     }
   }

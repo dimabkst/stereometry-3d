@@ -1,4 +1,10 @@
-import type { PhysicalScale, PrismShape, RegularPrismShape, TrapezoidPrismShape, TrianglePrismShape } from '@diploma-3d/schema';
+import type {
+  PhysicalScale,
+  PrismShape,
+  RegularPrismShape,
+  TrapezoidPrismShape,
+  TrianglePrismShape,
+} from '@stereometry-3d/schema';
 import { baseVertices } from './base.ts';
 import { type PrismDimensions, type PrismProportions, prismDimensionsMm } from './prism-geometry.ts';
 import { trapezoidLegs } from './trapezoid.ts';
@@ -48,6 +54,11 @@ export function prismShapeProportions(shape: PrismShape): PrismProportions {
       return trianglePrismProportions(shape);
     case 'trapezoid':
       return trapezoidPrismProportions(shape);
+    case 'rectangle':
+    case 'rhombus':
+    case 'parallelogram':
+      // A parallelogram of any family, from the same vertices as the pyramid's and the parallelepiped's base.
+      return { base: baseVertices(shape), height: shape.heightRatio, offset: [shape.offsetXRatio, shape.offsetYRatio] };
   }
 }
 

@@ -1,5 +1,5 @@
-import type { ConeShape, DovetailConnector, ModelSpecInput, RoundConnector, Section } from '@diploma-3d/schema';
 import { WebIO } from '@gltf-transform/core';
+import type { ConeShape, DovetailConnector, ModelSpecInput, RoundConnector, Section } from '@stereometry-3d/schema';
 import type { Vec3 as KernelVec3, Manifold } from 'manifold-3d';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts } from './artifacts.ts';

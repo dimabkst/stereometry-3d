@@ -8,16 +8,7 @@ import { pyramidShapeSchema } from './pyramid.ts';
 import { dodecahedronShapeSchema, icosahedronShapeSchema, octahedronShapeSchema } from './regular-polyhedron.ts';
 import { coneShapeSchema, cylinderShapeSchema } from './round.ts';
 import { DEFAULT_LONGEST_DIMENSION_MM, physicalScaleSchema } from './scale.ts';
-import {
-  BOX_SECTION_TYPES,
-  type BoxSectionSpec,
-  boxSectionIssues,
-  type PrismTopology,
-  prismTopology,
-  pyramidTopology,
-  type SectionType,
-  sectionSchema,
-} from './section.ts';
+import { type PrismTopology, prismTopology, pyramidTopology, type SectionType, sectionSchema } from './section.ts';
 import { tetrahedronShapeSchema } from './tetrahedron.ts';
 import { isWithinMinimumInclination, MIN_INCLINATION_DEG, tiltOf } from './tilt.ts';
 
@@ -52,15 +43,15 @@ export type ShapeKind = Shape['kind'];
 
 /** The section types each shape offers; a shape that is not listed offers none yet. */
 export const SECTIONS_BY_SHAPE: Readonly<Partial<Record<ShapeKind, readonly SectionType[]>>> = {
-  cylinder: ['parallel-to-bases', 'vertical', 'oblique', 'axis-parallel', 'shared-generatrix'],
-  cone: ['parallel-to-bases', 'vertical', 'oblique', 'oblique-apex'],
+  cylinder: ['parallel-to-bases', 'vertical', 'oblique', 'axis-parallel', 'shared-generatrix', 'construction'],
+  cone: ['parallel-to-bases', 'vertical', 'oblique', 'oblique-apex', 'axis-parallel', 'construction'],
   ball: ['horizontal'],
-  cube: ['face-parallel', 'longitudinal', 'through-line', 'inclined'],
-  cuboid: ['face-parallel', 'longitudinal', 'through-line', 'inclined'],
-  parallelepiped: ['face-parallel', 'longitudinal', 'through-line', 'inclined'],
-  prism: ['face-parallel', 'longitudinal', 'through-line', 'inclined'],
-  pyramid: ['face-parallel', 'through-apex', 'through-line', 'inclined'],
-  tetrahedron: ['face-parallel', 'through-apex', 'through-line', 'inclined'],
+  cube: ['inclined', 'construction'],
+  cuboid: ['inclined', 'construction'],
+  parallelepiped: ['inclined', 'construction'],
+  prism: ['inclined', 'construction'],
+  pyramid: ['inclined', 'construction'],
+  tetrahedron: ['inclined', 'construction'],
 };
 
 export const supportsSection = (kind: ShapeKind, type: SectionType): boolean => SECTIONS_BY_SHAPE[kind]?.includes(type) ?? false;
@@ -103,15 +94,6 @@ export const modelSpecSchema = z
         path: ['section'],
         message: `A ${spec.shape.kind} does not offer the section ${spec.section.type}.`,
       });
-      return;
-    }
-    // A face, an edge or a vertex of a box section must be the solid's own.
-    const topology = boxTopologyOfShape(spec.shape);
-    const section = spec.section;
-    if (topology === undefined || section === undefined || !(BOX_SECTION_TYPES as readonly string[]).includes(section.type))
-      return;
-    for (const { path, message } of boxSectionIssues(topology, section as BoxSectionSpec)) {
-      context.addIssue({ code: 'custom', path: ['section', path], message });
     }
   });
 

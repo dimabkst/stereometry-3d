@@ -1,4 +1,4 @@
-import type { Shape } from '@diploma-3d/schema';
+import type { Shape } from '@stereometry-3d/schema';
 import { cross, dot, length, subtract, type Vec3 } from '../mesh.ts';
 import { boxProportions } from './box.ts';
 import { parallelepipedProportions } from './parallelepiped.ts';

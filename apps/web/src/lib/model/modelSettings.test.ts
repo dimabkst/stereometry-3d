@@ -1,14 +1,7 @@
-import { buildModelArtifacts, loadGeometryKernel, MODEL_SETTINGS_PATH, type RoundConnectorPlan } from '@diploma-3d/engine';
-import type { RoundConnector } from '@diploma-3d/schema';
+import { buildModelArtifacts, loadGeometryKernel, MODEL_SETTINGS_PATH } from '@stereometry-3d/engine';
 import { describe, expect, it } from 'vitest';
 import { readThreeMfPart } from '../../../../../packages/engine/src/export/three-mf.test-helper.ts';
-import {
-  commitConnectorEdit,
-  initialParameterChoices,
-  initialParameterTexts,
-  type ParameterState,
-  resolveModelRequest,
-} from './parameters.ts';
+import { initialParameterChoices, initialParameterTexts, resolveModelRequest } from './parameters.ts';
 import { initialTiltModes } from './tilt.ts';
 
 const kernel = await loadGeometryKernel();
@@ -23,34 +16,6 @@ describe('the settings a download records come from the request that generated i
   // r = 30 mm and H = 100 mm.
   const choices = { ...initialParameterChoices(), cylinderSection: 'parallel-to-bases', cylinderConnector: 'dowel' } as const;
   const texts = { ...initialParameterTexts(), printSizeMm: '100', cylinderHeightRatio: '3,3333333333' };
-
-  it('an automatically corrected length is recorded as the value the geometry was built with, not the one asked for', async () => {
-    const state: ParameterState = { texts, choices, connectorEdits: {} };
-    const committed = commitConnectorEdit(
-      'cylinder',
-      state,
-      resolveModelRequest('cylinder', texts, choices, { connectorEdits: {} }),
-    );
-    // A dowel 60 mm long: e = 30 mm = 0,05·M·k at M = 100 mm, k = 6. Then the cut moves where it no longer fits.
-    const moved = { ...committed.texts, cylinderRoundDepth: '6', cylinderSectionPercent: '90' };
-    const request = resolveModelRequest('cylinder', moved, choices, { connectorEdits: committed.connectorEdits });
-    if (request.spec === undefined) throw new Error('expected a model');
-    const connector = request.spec.section?.connector as RoundConnector;
-    expect(connector.depthFactor).toBeLessThan(6);
-    const artifacts = await buildModelArtifacts(kernel, request.spec, request.settingsInput);
-    const json = settingsOf(artifacts.printFile.bytes);
-    const plan = artifacts.model.section?.connector as RoundConnectorPlan;
-    expect(json.sourceModel.connector.settings).toEqual(connector);
-    expect(json.sourceModel.connector.settings.depthFactor).toBe(connector.depthFactor);
-    expect(json.sourceModel.connector.dimensions.dowelLengthMm).toBe(2 * plan.insertion);
-    expect(json.sourceModel.section).toEqual({ type: 'parallel-to-bases', positionPercent: 90 });
-    expect(JSON.stringify(json)).not.toMatch(/automaticAdjustments|dimensionsSource|"requested"/);
-    // The stored text stays as typed; only the generated model, and with it the file, has the corrected value.
-    expect(moved.cylinderRoundDepth).toBe('6');
-    const pins = settingsOf(artifacts.pinsFile?.bytes as Uint8Array);
-    expect(pins.export).toEqual({ kind: 'pins' });
-    expect(pins.sourceModel).toEqual(json.sourceModel);
-  });
 
   it('the default offset input keeps the offsets', async () => {
     const leaning = { ...texts, cylinderOffsetRatio: '0,5' };

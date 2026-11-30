@@ -13,17 +13,18 @@ import {
   previewViewport,
   prismHeight,
   shapeSelect,
+  shown,
 } from './helpers.ts';
 
-const entry = (page: Page, label: string) => page.getByLabel(label, { exact: true });
+const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));
 const mode = (page: Page, label: 'Зміщення' | 'Кути' | 'Кут') => page.getByRole('radio', { name: label, exact: true });
 /** A prism's lateral edges against its base; a pyramid's and a cone's angle is that of the line to the apex. */
 const PRISM_ANGLE = 'Кут між AA₁ і основою';
 const APEX_ANGLE = 'Кут до площини основи';
-const inclination = (page: Page, label: string = PRISM_ANGLE) => entry(page, label);
-const direction = (page: Page) => entry(page, 'Напрям зміщення');
+const inclination = (page: Page, label: string = PRISM_ANGLE) => page.getByLabel(label, { exact: true });
+const direction = (page: Page) => page.getByLabel('Напрям зміщення', { exact: true });
 const resetShape = (page: Page) => page.getByRole('button', { name: 'Скинути параметри фігури', exact: true });
-const printSize = (page: Page) => entry(page, 'Найбільший габарит');
+const printSize = (page: Page) => page.getByLabel('Найбільший габарит', { exact: true });
 
 /** Waits for the rebuilt model and returns what the preview shows and what the file contains. */
 async function exported(page: Page) {
@@ -60,7 +61,7 @@ test('prism: angles and the equivalent offsets give the same preview and 3MF at 
   await expect(direction(page)).toHaveValue('0');
   await expect(resetShape(page)).toBeEnabled(); // The height was edited.
   await page.getByRole('button', { name: 'Як задано кути?' }).click();
-  await expect(page.getByText(/бічним ребром AA₁, напрямленим від нижньої основи до верхньої/)).toBeVisible();
+  await expect(page.getByText(/бічним ребром AA₁, напрямленим від нижньої основи до верхньої/).first()).toBeVisible();
 
   // H = 1, β = 45°, φ = 90°: the upper base moves by (0, 1)·a.
   await inclination(page).fill('45');
@@ -69,11 +70,11 @@ test('prism: angles and the equivalent offsets give the same preview and 3MF at 
   const fromAngles = await exported(page);
 
   await mode(page, 'Зміщення').check();
-  await expect(entry(page, 'Зміщення X')).toHaveValue('0');
-  await expect(entry(page, 'Зміщення Y')).toHaveValue('1');
+  await expect(await entry(page, 'Зміщення X')).toHaveValue('0');
+  await expect(await entry(page, 'Зміщення Y')).toHaveValue('1');
   // Typed by hand, the same offsets give the same solid.
-  await entry(page, 'Зміщення X').fill('0,0');
-  await entry(page, 'Зміщення Y').fill('1,00');
+  await (await entry(page, 'Зміщення X')).fill('0,0');
+  await (await entry(page, 'Зміщення Y')).fill('1,00');
   expectSameModel(await exported(page), fromAngles);
 
   // In the angle mode a new height keeps the angles: H = 2 moves the upper base to (0, 2).
@@ -83,8 +84,8 @@ test('prism: angles and the equivalent offsets give the same preview and 3MF at 
   await prismHeight(page).fill('2');
   await expect(downloadButton(page)).toBeEnabled({ timeout: 30_000 });
   await mode(page, 'Зміщення').check();
-  await expect(entry(page, 'Зміщення X')).toHaveValue('0');
-  await expect(entry(page, 'Зміщення Y')).toHaveValue('2');
+  await expect(await entry(page, 'Зміщення X')).toHaveValue('0');
+  await expect(await entry(page, 'Зміщення Y')).toHaveValue('2');
   // In the offset mode a new height keeps the offsets, so the angle changes.
   await prismHeight(page).fill('1');
   await mode(page, 'Кути').check();
@@ -103,15 +104,15 @@ test('pyramid and cone: angles give the same solid as the offsets they describe'
   await prismHeight(page).fill('1');
   await mode(page, 'Кути').check();
   await page.getByRole('button', { name: 'Як задано кути?' }).click();
-  await expect(page.getByText(/відрізком від центра мас основи до вершини/)).toBeVisible();
+  await expect(page.getByText(/відрізком від центра мас основи до вершини/).first()).toBeVisible();
   // 45° towards −X from the centroid: the apex at (−1, 0)·a.
   await inclination(page, APEX_ANGLE).fill('45');
   await direction(page).fill('180');
   const pyramidAngles = await exported(page);
   await mode(page, 'Зміщення').check();
-  await expect(entry(page, 'Зміщення X')).toHaveValue('-1');
-  await expect(entry(page, 'Зміщення Y')).toHaveValue('0');
-  await entry(page, 'Зміщення X').fill('-1,0');
+  await expect(await entry(page, 'Зміщення X')).toHaveValue('-1');
+  await expect(await entry(page, 'Зміщення Y')).toHaveValue('0');
+  await (await entry(page, 'Зміщення X')).fill('-1,0');
   expectSameModel(await exported(page), pyramidAngles);
 
   // h/r = 2 at 45°: d/r = 2 along +X; a circular base has no direction to enter.
@@ -124,12 +125,12 @@ test('pyramid and cone: angles give the same solid as the offsets they describe'
   await inclination(page, APEX_ANGLE).fill('45');
   const coneAngle = await exported(page);
   await mode(page, 'Зміщення').check();
-  await expect(entry(page, 'Зміщення вершини')).toHaveValue('2');
-  await entry(page, 'Зміщення вершини').fill('2,0');
+  await expect(await entry(page, 'Зміщення вершини')).toHaveValue('2');
+  await (await entry(page, 'Зміщення вершини')).fill('2,0');
   expectSameModel(await exported(page), coneAngle);
 });
 
-const slider = (page: Page, label: string) => page.getByRole('slider', { name: `${label}: повзунок`, exact: true });
+const slider = (page: Page, label: string) => shown(page, page.getByRole('slider', { name: `${label}: повзунок`, exact: true }));
 
 test('prism: β ≥ 15° in both modes, angles within the offset limits, and both checked after every change', async ({ page }) => {
   await page.goto('/');
@@ -140,50 +141,50 @@ test('prism: β ≥ 15° in both modes, angles within the offset limits, and bot
   await prismHeight(page).fill('1');
 
   // Offsets: at h = a the lean reaches 15° at a / tan 15° ≈ 3,732a, so the sliders end there, not at ±4.
-  await expect(slider(page, 'Зміщення X')).toHaveAttribute('min', '-3.732');
-  await expect(slider(page, 'Зміщення X')).toHaveAttribute('max', '3.732');
-  await entry(page, 'Зміщення X').fill('3,8');
+  await expect(await slider(page, 'Зміщення X')).toHaveAttribute('min', '-3.732');
+  await expect(await slider(page, 'Зміщення X')).toHaveAttribute('max', '3.732');
+  await (await entry(page, 'Зміщення X')).fill('3,8');
   const flatOffset = 'Кут нахилу має бути не менше 15°: за цієї висоти й другого зміщення допустимо від -3,732 до 3,732.';
-  await expect(page.getByText(flatOffset)).toBeVisible();
+  await expect(page.getByText(flatOffset).first()).toBeVisible();
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
   await expect(downloadButton(page)).toBeDisabled();
   await expect(mode(page, 'Кути')).toBeDisabled();
 
   // (2, 3)·a leans at atan(1/√13) ≈ 15,5°; the Y slider ends at √(3,732² − 2²) ≈ 3,15.
-  await entry(page, 'Зміщення X').fill('2');
-  await entry(page, 'Зміщення Y').fill('3');
+  await (await entry(page, 'Зміщення X')).fill('2');
+  await (await entry(page, 'Зміщення Y')).fill('3');
   await expect(downloadButton(page)).toBeEnabled({ timeout: 30_000 });
-  await expect(slider(page, 'Зміщення Y')).toHaveAttribute('max', '3.15');
+  await expect(await slider(page, 'Зміщення Y')).toHaveAttribute('max', '3.15');
   // A lower height keeps the offsets, which now lean too flat: both are at fault, the last model stays.
   await prismHeight(page).fill('0,5');
-  await expect(entry(page, 'Зміщення X')).toHaveAttribute('aria-invalid', 'true');
-  await expect(entry(page, 'Зміщення Y')).toHaveAttribute('aria-invalid', 'true');
+  await expect(await entry(page, 'Зміщення X')).toHaveAttribute('aria-invalid', 'true');
+  await expect(await entry(page, 'Зміщення Y')).toHaveAttribute('aria-invalid', 'true');
   await expect(downloadButton(page)).toBeDisabled();
   await prismHeight(page).fill('1');
   await expect(downloadButton(page)).toBeEnabled({ timeout: 30_000 });
 
   // Angles: the same 15° floor.
   await mode(page, 'Кути').check();
-  await expect(slider(page, PRISM_ANGLE)).toHaveAttribute('min', '15');
+  await expect(await slider(page, PRISM_ANGLE)).toHaveAttribute('min', '15');
   await inclination(page).fill('14');
-  await expect(page.getByText('Допустимі значення — від 15° до 90°.')).toBeVisible();
+  await expect(page.getByText('Допустимі значення — від 15° до 90°.').first()).toBeVisible();
   await expect(downloadButton(page)).toBeDisabled();
 
   // h/a = 4 at 30° along +X would need X/a = 4√3 ≈ 6,93: the offset limit 4 requires β ≥ 45° there.
   await prismHeight(page).fill('4');
   await direction(page).fill('0');
   await inclination(page).fill('30');
-  await expect(page.getByText('Допустимі значення за цієї висоти й напряму — від 45° до 90°.')).toBeVisible();
-  await expect(slider(page, PRISM_ANGLE)).toHaveAttribute('min', '45');
+  await expect(page.getByText('Допустимі значення за цієї висоти й напряму — від 45° до 90°.').first()).toBeVisible();
+  await expect(await slider(page, PRISM_ANGLE)).toHaveAttribute('min', '45');
   await expect(downloadButton(page)).toBeDisabled();
   // Along the diagonal the corner (4, 4) is reachable from atan2(4, 4√2) ≈ 35,26°.
   await direction(page).fill('45');
-  await expect(page.getByText('Допустимі значення за цієї висоти й напряму — від 35,27° до 90°.')).toBeVisible();
+  await expect(page.getByText('Допустимі значення за цієї висоти й напряму — від 35,27° до 90°.').first()).toBeVisible();
   await inclination(page).fill('36');
   await expect(downloadButton(page)).toBeEnabled({ timeout: 30_000 });
   await mode(page, 'Зміщення').check();
   const [x, y] = await Promise.all(
-    ['Зміщення X', 'Зміщення Y'].map(async (label) => Number((await entry(page, label).inputValue()).replace(',', '.'))),
+    ['Зміщення X', 'Зміщення Y'].map(async (label) => Number((await (await entry(page, label)).inputValue()).replace(',', '.'))),
   );
   expect(x).toBe(y);
   expect(x).toBeGreaterThan(3.8);
@@ -192,8 +193,8 @@ test('prism: β ≥ 15° in both modes, angles within the offset limits, and bot
 
   // The reset returns the right prism with its default ranges; the print size stays.
   await resetShape(page).click();
-  await expect(entry(page, 'Зміщення X')).toHaveValue('0');
-  await expect(slider(page, 'Зміщення X')).toHaveAttribute('max', '4');
+  await expect(await entry(page, 'Зміщення X')).toHaveValue('0');
+  await expect(await slider(page, 'Зміщення X')).toHaveAttribute('max', '4');
   await expect(printSize(page)).toHaveValue('120');
 });
 
@@ -215,8 +216,8 @@ test('switching modes never changes the model, does not drift, and the reset kee
   await expect(resetShape(page)).toBeDisabled();
 
   await prismHeight(page).fill('1,37');
-  await entry(page, 'Зміщення X').fill('-0,3137');
-  await entry(page, 'Зміщення Y').fill('1,2345');
+  await (await entry(page, 'Зміщення X')).fill('-0,3137');
+  await (await entry(page, 'Зміщення Y')).fill('1,2345');
   const original = await exported(page);
   for (let round = 0; round < 3; round += 1) {
     await mode(page, 'Кути').check();
@@ -225,8 +226,8 @@ test('switching modes never changes the model, does not drift, and the reset kee
     await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded');
     await mode(page, 'Зміщення').check();
     await expect(downloadButton(page)).toBeEnabled({ timeout: 0 });
-    await expect(entry(page, 'Зміщення X')).toHaveValue('-0,3137');
-    await expect(entry(page, 'Зміщення Y')).toHaveValue('1,2345');
+    await expect(await entry(page, 'Зміщення X')).toHaveValue('-0,3137');
+    await expect(await entry(page, 'Зміщення Y')).toHaveValue('1,2345');
   }
   expectSameModel(await exported(page), original);
 

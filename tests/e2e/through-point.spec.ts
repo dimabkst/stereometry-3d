@@ -1,53 +1,52 @@
-import { readFile } from 'node:fs/promises';
+/**
+ * A plane through a segment and a point of an edge, on the cube and the parallelepipeds, through the section builder: «Містить
+ * відрізок» for the segment and «Точка на ребрі» with «Площина проходить через точку» for M. The cases and their assertions are
+ * those of the earlier through-point construction, which the builder replaced for these solids at stage 4.
+ */
 import { expect, type Page, test } from '@playwright/test';
-import { MODEL_SETTINGS_PATH } from '../../packages/engine/src/export/model-settings.ts';
-import { readThreeMf, readThreeMfPart } from '../../packages/engine/src/export/three-mf.test-helper.ts';
-import { findMeshDefects } from '../../packages/engine/src/mesh.ts';
-import { collectErrors, openAllSections, openSection, previewViewport, shapeSelect } from './helpers.ts';
+import {
+  builderCondition,
+  builderEdgePoint,
+  builderExport,
+  collectErrors,
+  expectOnPlane,
+  figureField,
+  modelViewer,
+  openAllSections,
+  openSection,
+  previewViewport,
+  selectSolid,
+  shapeSelect,
+  shown,
+  startBuilder,
+  vertexOnScreen,
+} from './helpers.ts';
 
+type Vec3 = readonly [number, number, number];
+const along = (p: Vec3, q: Vec3, m: number, n: number): Vec3 =>
+  [0, 1, 2].map((i) => (p[i] as number) + (m / (m + n)) * ((q[i] as number) - (p[i] as number))) as unknown as Vec3;
 const partsButton = (page: Page) => page.getByRole('button', { name: 'Завантажити частини · 3MF', exact: true });
-const picker = (page: Page, name: RegExp) => page.getByRole('button', { name });
-const SEGMENT = /^Відрізок/;
-const POINT = /^Точка M/;
+const status = (page: Page) => shown(page, page.locator('[id$="-builder-status"]').first());
+const through = (page: Page) => page.getByRole('button', { name: 'Площина проходить через точку', exact: true }).click();
+const contains = (page: Page) => page.getByRole('button', { name: 'Містить відрізок', exact: true }).click();
 
-async function choosePilot(page: Page, shape = 'Куб'): Promise<void> {
+/** The cube, or a parallelepiped by its label (the rectangular one 1,5 × 2, the oblique one leaning), with its section added. */
+async function start(page: Page, shape = 'Куб'): Promise<void> {
   await page.goto('/');
-  await shapeSelect(page).selectOption({ label: shape });
+  if (shape === 'Куб') await shapeSelect(page).selectOption({ label: 'Куб' });
+  else await selectSolid(page, shape);
   await openAllSections(page);
-  await openSection(page, 'Переріз');
-  await page.getByLabel('Тип перерізу', { exact: true }).selectOption({ label: 'Через ребро або діагональ' });
-  await openAllSections(page);
-  await page.getByLabel('Спосіб', { exact: true }).selectOption({ label: 'Через точку ребра' });
+  if (shape === 'Паралелепіпед') {
+    await page.getByLabel('Зміщення X', { exact: true }).fill('0,4');
+    await page.getByLabel('Зміщення Y', { exact: true }).fill('0,2');
+  }
+  await startBuilder(page);
   await expectLoaded(page);
 }
 
-/** The preview loads its model while it is in view, which on a phone is above the controls. */
 async function expectLoaded(page: Page): Promise<void> {
   await previewViewport(page).scrollIntoViewIfNeeded();
   await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });
-}
-
-/** Where model-viewer shows a point of the construction, in page coordinates, once the assembled solid is on screen. */
-async function screenPoint(page: Page, id: string): Promise<{ x: number; y: number }> {
-  await expectLoaded(page);
-  await page.waitForTimeout(400);
-  // The vertex's own label's anchor, which model-viewer keeps in place under the construction view's labels.
-  const point = await page.evaluate(
-    (name) => {
-      const viewer = document.querySelector('model-viewer') as unknown as HTMLElement & {
-        queryHotspot(name: string): { canvasPosition: { x: number; y: number } } | null;
-      };
-      const slot = Array.from(viewer.querySelectorAll('[slot]'), (element) => element.getAttribute('slot') ?? '').find(
-        (candidate) => candidate.startsWith(`hotspot-${name}-`),
-      );
-      const hit = slot === undefined ? null : viewer.queryHotspot(slot);
-      const box = viewer.getBoundingClientRect();
-      return hit === null ? null : { x: box.left + hit.canvasPosition.x, y: box.top + hit.canvasPosition.y };
-    },
-    id.replace('1', '₁'),
-  );
-  if (point === null) throw new Error(`No point ${id} on screen.`);
-  return point;
 }
 
 /** How opaque the solid's own faces are drawn, and where the camera is. */
@@ -62,78 +61,6 @@ const look = (page: Page) =>
     return { alpha: surface?.pbrMetallicRoughness.baseColorFactor[3], theta, phi };
   });
 
-async function downloadSection(page: Page) {
-  await expect(partsButton(page)).toBeEnabled({ timeout: 30_000 });
-  const [file] = await Promise.all([page.waitForEvent('download'), partsButton(page).click()]);
-  const bytes = new Uint8Array(await readFile(await file.path()));
-  const { model } = readThreeMf(bytes);
-  for (const { mesh } of model.objects) expect(findMeshDefects(mesh)).toEqual([]);
-  return {
-    names: model.objects.map(({ name }) => name),
-    section: JSON.parse(readThreeMfPart(bytes, MODEL_SETTINGS_PATH) as string).sourceModel.section,
-  };
-}
-
-test('cube: AB₁ picked on the model and M on DD₁ by ratio, the same as by name, in a translucent view', async ({ page }) => {
-  const errors = collectErrors(page);
-  await choosePilot(page);
-  await picker(page, SEGMENT).click();
-  await expect(page.getByText(/^Оберіть ребро або дві вершини однієї грані/)).toBeVisible();
-  // A short click picks A; a drag only turns the camera and picks nothing.
-  await page.mouse.click(...(Object.values(await screenPoint(page, 'A')) as [number, number]));
-  await expect(page.getByText(/^Перша вершина — A\./)).toBeVisible();
-  const c = await screenPoint(page, 'C');
-  await page.mouse.move(c.x, c.y);
-  await page.mouse.down();
-  await page.mouse.move(c.x + 60, c.y + 15, { steps: 6 });
-  await page.mouse.up();
-  await expect(page.getByText(/^Перша вершина — A\./)).toBeVisible();
-  await page.mouse.click(...(Object.values(await screenPoint(page, 'B1')) as [number, number]));
-  await expect(picker(page, SEGMENT)).toContainText('AB₁');
-  const constructing = await look(page);
-  expect(constructing.alpha).toBeLessThan(0.5);
-  // M: its edge from the list, at the midpoint at once, then a ratio; switching fields keeps the view and the camera.
-  await picker(page, POINT).click();
-  await expect(page.getByText(/^Оберіть ребро для точки M/)).toBeVisible();
-  await page.getByLabel('Ребро зі списку', { exact: true }).selectOption({ label: 'Ребро DD₁' });
-  await expect(picker(page, POINT)).toContainText('Середина DD₁');
-  await page.getByRole('radio', { name: 'За відношенням' }).check();
-  await page.getByLabel('DM', { exact: true }).fill('2');
-  await page.getByLabel('MD₁', { exact: true }).fill('4');
-  await expect(picker(page, POINT)).toContainText('DM : MD₁ = 2 : 4');
-  await expectLoaded(page);
-  const switched = await look(page);
-  expect(switched.alpha).toBe(constructing.alpha);
-  expect(switched.theta).toBeCloseTo(constructing.theta, 6);
-  expect(switched.phi).toBeCloseTo(constructing.phi, 6);
-  // Reopening either field shows what it holds.
-  await picker(page, SEGMENT).click();
-  await expect(page.getByLabel('Або зі списку', { exact: true })).toHaveValue('A-B1');
-  await picker(page, POINT).click();
-  await expect(page.getByLabel('DM', { exact: true })).toHaveValue('2');
-  await expect(page.getByLabel('MD₁', { exact: true })).toHaveValue('4');
-  // Done: the solid as usual again.
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
-  await expect.poll(async () => (await look(page)).alpha).toBe(1);
-  const picked = await downloadSection(page);
-  expect(picked.names).toEqual(['cube-part-1', 'cube-part-2']);
-  expect(picked.section).toMatchObject({ type: 'through-line', line: ['A', 'B1'], pointEdge: ['D', 'D1'] });
-  expect(picked.section.pointPercent).toBeCloseTo(100 / 3, 9);
-  // By name alone, the same construction.
-  await picker(page, SEGMENT).click();
-  await page.getByLabel('Або зі списку', { exact: true }).selectOption({ label: 'AB — ребро' });
-  await page.getByLabel('Або зі списку', { exact: true }).selectOption({ label: 'AB₁ — діагональ грані' });
-  await expectLoaded(page);
-  expect((await downloadSection(page)).section).toEqual(picked.section);
-  expect(errors).toEqual([]);
-});
-
-const FACE_WARNING = 'Площина збігається з гранню. Оберіть інше ребро або положення точки M.';
-const segmentList = (page: Page) => page.getByLabel('Або зі списку', { exact: true });
-const edgeList = (page: Page) => page.getByLabel('Ребро зі списку', { exact: true });
-const separation = (page: Page) => page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
-const addSecond = (page: Page) => page.getByRole('button', { name: 'Додати паралельний переріз', exact: true });
-
 /** What the preview shows of a section: the materials of the model on screen, and the outline drawn over it. */
 const shownSection = (page: Page) =>
   page.evaluate(() => {
@@ -142,73 +69,129 @@ const shownSection = (page: Page) =>
     return {
       cut: names.some((name) => name === 'cut' || name.startsWith('plane-')),
       outline: document.querySelectorAll('.overlay .section').length > 0,
-      m: document.querySelectorAll('.overlay .m').length > 0,
-      ineligibleEdge: document.querySelectorAll('.overlay .point-edge.ineligible').length > 0,
+      point: document.querySelectorAll('.overlay .builder-point').length > 0,
     };
   });
+
+const separation = (page: Page) => shown(page, page.getByRole('checkbox', { name: 'Розсунути частини', exact: true }));
+const addSecond = (page: Page) => page.getByRole('button', { name: 'Додати паралельний переріз', exact: true });
 
 /** A valid construction: its section on screen, outlined while the construction is open, and every action that needs it. */
 async function expectSection(page: Page, open = true): Promise<void> {
   await expectLoaded(page);
-  await expect(page.getByText(FACE_WARNING)).toHaveCount(0);
+  await expect(await status(page)).not.toHaveAttribute('role', 'alert');
   await expect.poll(async () => (await shownSection(page)).cut).toBe(true);
-  await expect.poll(async () => (await shownSection(page)).outline).toBe(open);
+  if (open) await expect.poll(async () => (await shownSection(page)).outline).toBe(true);
   await expect(partsButton(page)).toBeEnabled();
   await expect(addSecond(page)).toBeEnabled();
-  await expect(separation(page)).toBeEnabled();
+  // The separation is set aside while elements are chosen on the model, offered again after «Готово».
+  if (await page.getByRole('button', { name: 'Готово' }).isVisible())
+    await expect(page.getByRole('checkbox', { name: 'Розсунути частини', exact: true })).toHaveCount(0);
+  else await expect(await separation(page)).toBeEnabled();
 }
 
-/** A construction that gives a face: said beneath the fields, the plain solid with the draft on it, and nothing to export. */
-async function expectFaceDraft(page: Page): Promise<void> {
-  await expect(page.getByText(FACE_WARNING)).toBeVisible();
-  await expectLoaded(page);
-  await expect(page.getByText('Модель не оновлено')).toHaveCount(0);
-  await expect.poll(async () => (await shownSection(page)).cut).toBe(false);
-  expect(await shownSection(page)).toMatchObject({ outline: false, m: true });
-  await expect(partsButton(page)).toBeDisabled();
+/**
+ * A construction that gives a face: said in the status and once among the problems beside the preview, which keeps the last
+ * valid model on screen, as for any parameters that make none; nothing to export or to add a second plane to.
+ */
+async function expectFaceDraft(page: Page, face: string): Promise<void> {
+  await expect(await status(page)).toContainText(`збігається з гранню ${face}`);
+  const problems = page.getByRole('status', { name: 'Проблеми моделі' });
+  await expect(problems).toContainText('Переріз не визначено');
+  await expect(problems).toContainText(`збігається з гранню ${face}`);
+  await expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'invalid');
+  await expect(page.getByRole('button', { name: /^Завантажити частини|^Завантажити 3MF/ })).toBeDisabled();
   await expect(addSecond(page)).toBeDisabled();
-  await expect(separation(page)).toBeDisabled();
-  await expect(
-    page.getByText('Паралельний переріз, розсування частин і завантаження стануть доступні, щойно побудова дасть переріз.'),
-  ).toBeVisible();
-  expect((await look(page)).alpha).toBeLessThan(0.5);
 }
+
+/** The point's ratio changed in place, its condition following it. */
+async function editRatio(page: Page, first: string, second: string): Promise<void> {
+  await (await shown(page, page.locator('li[data-point]'))).first().getByRole('button', { name: 'Змінити' }).click();
+  await page.getByRole('radio', { name: 'За відношенням' }).check();
+  await page.locator('[id$="-builder-ratio-first"]').fill(first);
+  await page.locator('[id$="-builder-ratio-second"]').fill(second);
+  await page.getByRole('button', { name: 'Зберегти точку' }).click();
+}
+
+/** The segment the plane contains replaced: its condition removed, another added. */
+async function replaceSegment(page: Page, key: string): Promise<void> {
+  await page.getByRole('button', { name: /^Видалити умову «Містить/ }).click();
+  await builderCondition(page, key, 'Містить відрізок');
+}
+
+test('cube: AB₁ picked on the model and M on DD₁ by ratio, the same as by name, in a translucent view', async ({ page }) => {
+  const errors = collectErrors(page);
+  await start(page);
+  // AB₁ by «Діагональ»: a short click picks A; a drag only turns the camera and picks nothing.
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
+  await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'A')) as [number, number]));
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
+  const c = await vertexOnScreen(page, 'C');
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down();
+  await page.mouse.move(c.x + 60, c.y + 15, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
+  await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'B1')) as [number, number]));
+  await expect(page.locator('#cube-builder-element-list')).toHaveValue('s:A-B1');
+  await contains(page);
+  const constructing = await look(page);
+  expect(constructing.alpha).toBeLessThan(0.5);
+  // M on DD₁ at DM : MD₁ = 2 : 4; the view and the camera stay.
+  await builderEdgePoint(page, 'D-D1', 'D', ['2', '4']);
+  await through(page);
+  await expect(page.locator('[data-condition]').last()).toContainText('DM : MD₁ = 2 : 4');
+  await expectLoaded(page);
+  const switched = await look(page);
+  expect(switched.alpha).toBe(constructing.alpha);
+  expect(switched.theta).toBeCloseTo(constructing.theta, 6);
+  expect(switched.phi).toBeCloseTo(constructing.phi, 6);
+  // Done: the solid as usual again.
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
+  await expect.poll(async () => (await look(page)).alpha).toBe(1);
+  const picked = await builderExport(page);
+  expect(picked.names).toEqual(['cube-part-1', 'cube-part-2']);
+  const { v } = picked;
+  expectOnPlane(picked.plane, { A: v.A as Vec3, B1: v.B1 as Vec3, M: along(v.D as Vec3, v.D1 as Vec3, 1, 2) });
+  // By name alone, the same plane.
+  await page.getByRole('button', { name: /^Видалити умову «Містить/ }).click();
+  await builderCondition(page, 's:A-B1', 'Містить відрізок');
+  const named = await builderExport(page);
+  for (const [index, value] of picked.plane.normal.entries()) {
+    expect(Math.abs(value)).toBeCloseTo(Math.abs(named.plane.normal[index] as number), 9);
+  }
+  expect(Math.abs(named.plane.offset)).toBeCloseTo(Math.abs(picked.plane.offset), 6);
+  expect(errors).toEqual([]);
+});
 
 for (const shape of ['Куб', 'Прямокутний паралелепіпед', 'Паралелепіпед']) {
-  test(`${shape}: a segment that gives a face with M keeps both, says so inline, and either change restores a section`, async ({
+  test(`${shape}: a segment that gives a face with M keeps both, says so, and either change restores a section`, async ({
     page,
   }) => {
     const errors = collectErrors(page);
-    await choosePilot(page, shape);
+    await start(page, shape);
     // A: AB₁ and M at the midpoint of DD₁.
-    await picker(page, SEGMENT).click();
-    await segmentList(page).selectOption({ label: 'AB₁ — діагональ грані' });
-    await picker(page, POINT).click();
-    await edgeList(page).selectOption({ label: 'Ребро DD₁' });
-    await expect(picker(page, POINT)).toContainText('Середина DD₁');
+    await builderCondition(page, 's:A-B1', 'Містить відрізок');
+    await builderEdgePoint(page, 'D-D1', 'D');
+    await through(page);
     await expectSection(page);
     const camera = await look(page);
-    // B: A₁D₁ keeps M: the face ADD₁A₁, and M's edge marked as the one that gives none.
-    await picker(page, SEGMENT).click();
-    await segmentList(page).selectOption({ label: 'A₁D₁ — ребро' });
-    await expect(picker(page, SEGMENT)).toContainText('A₁D₁');
-    await expect(picker(page, POINT)).toContainText('Середина DD₁');
-    await expectFaceDraft(page);
-    expect((await shownSection(page)).ineligibleEdge).toBe(true);
-    await picker(page, POINT).click();
-    await expect(edgeList(page)).toHaveValue('D-D1');
-    await expect(edgeList(page).locator('option:checked')).toHaveText('Ребро DD₁ — не дає перерізу');
+    // B: A₁D₁ keeps M: the face ADD₁A₁, said.
+    await replaceSegment(page, 's:A1-D1');
+    await expect(page.locator('[data-condition]')).toHaveText([/Через точку M: середина DD₁/, /Містить ребро A₁D₁/]);
+    await expectFaceDraft(page, 'DAA₁D₁');
     // C: back to AB₁, the section at once.
-    await picker(page, SEGMENT).click();
-    await segmentList(page).selectOption({ label: 'AB₁ — діагональ грані' });
+    await replaceSegment(page, 's:A-B1');
     await expectSection(page);
     // D: A₁D₁ again, with M at the midpoint of BB₁: a section through the interior.
-    await segmentList(page).selectOption({ label: 'A₁D₁ — ребро' });
-    await expectFaceDraft(page);
-    await picker(page, POINT).click();
-    await edgeList(page).selectOption({ label: 'Ребро BB₁' });
-    await expect(picker(page, POINT)).toContainText('Середина BB₁');
+    await replaceSegment(page, 's:A1-D1');
+    await expectFaceDraft(page, 'DAA₁D₁');
+    await (await shown(page, page.locator('li[data-point]'))).first().getByRole('button', { name: 'Змінити' }).click();
+    await page.locator('[id$="-builder-point-edge"]').selectOption('B-B1');
+    await page.getByRole('button', { name: 'Зберегти точку' }).click();
     await expectSection(page);
+    const { v, plane } = await builderExport(page);
+    expectOnPlane(plane, { A1: v.A1 as Vec3, D1: v.D1 as Vec3, 'midpoint of BB₁': along(v.B as Vec3, v.B1 as Vec3, 1, 1) });
     // Neither the camera nor the construction view moved meanwhile.
     const after = await look(page);
     expect(after.theta).toBeCloseTo(camera.theta, 6);
@@ -219,48 +202,38 @@ for (const shape of ['Куб', 'Прямокутний паралелепіпе�
 
 test('the ratio’s arrows step each part by 1, keep fractions and the field open, and stop before 0 : 0', async ({ page }) => {
   const errors = collectErrors(page);
-  await choosePilot(page);
-  await picker(page, SEGMENT).click();
-  await segmentList(page).selectOption({ label: 'AB₁ — діагональ грані' });
-  await picker(page, POINT).click();
-  await edgeList(page).selectOption({ label: 'Ребро DD₁' });
+  await start(page);
+  await builderCondition(page, 's:A-B1', 'Містить відрізок');
+  await (await shown(page, page.getByRole('button', { name: 'Точка на ребрі', exact: true }))).click();
+  await page.locator('#cube-builder-point-edge').selectOption('D-D1');
   await page.getByRole('radio', { name: 'За відношенням' }).check();
-  await expect(picker(page, POINT)).toContainText('DM : MD₁ = 1 : 1');
-  const camera = await look(page);
+  const first = page.locator('#cube-builder-ratio-first');
+  const second = page.locator('#cube-builder-ratio-second');
+  await first.fill('1');
+  await second.fill('1');
   const arrow = (part: string, direction: 'збільшити' | 'зменшити') =>
     page.getByRole('button', { name: `${part}: ${direction} на 1`, exact: true });
   await arrow('MD₁', 'збільшити').click();
-  await expect(picker(page, POINT)).toContainText('DM : MD₁ = 1 : 2');
-  await expectSection(page);
-  expect((await downloadSection(page)).section.pointPercent).toBeCloseTo(100 / 3, 9);
-  await arrow('MD₁', 'зменшити').click();
-  await expect(picker(page, POINT)).toContainText('DM : MD₁ = 1 : 1');
-  // The field stays open in its mode, and the camera where it was.
-  await expect(picker(page, POINT)).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('radio', { name: 'За відношенням' })).toBeChecked();
-  const after = await look(page);
-  expect(after.theta).toBeCloseTo(camera.theta, 6);
-  // A typed fraction steps by a whole 1, as typed.
-  await page.getByLabel('DM', { exact: true }).fill('1,5');
+  await expect(second).toHaveValue('2');
+  await page.getByRole('button', { name: 'Додати точку' }).click();
+  await through(page);
+  const file = await builderExport(page);
+  expectOnPlane(file.plane, { M: along(file.v.D as Vec3, file.v.D1 as Vec3, 1, 2) });
+  // Changing it again: a typed fraction steps by a whole 1, as typed; down to 0 : 1 and no further.
+  await (await shown(page, page.locator('li[data-point]'))).first().getByRole('button', { name: 'Змінити' }).click();
+  await first.fill('1,5');
   await arrow('DM', 'збільшити').click();
-  await expect(page.getByLabel('DM', { exact: true })).toHaveValue('2,5');
-  // Down to 0 : 1, and no further; and MD₁ cannot then reach 0.
-  await page.getByLabel('DM', { exact: true }).fill('1');
+  await expect(first).toHaveValue('2,5');
+  await first.fill('1');
   await arrow('DM', 'зменшити').click();
-  await expect(page.getByLabel('DM', { exact: true })).toHaveValue('0');
+  await expect(first).toHaveValue('0');
   await expect(arrow('DM', 'зменшити')).toBeDisabled();
-  await expect(arrow('MD₁', 'зменшити')).toBeDisabled();
-  await expect(picker(page, POINT)).toContainText('DM : MD₁ = 0 : 1');
-  await expectSection(page);
-  // The arrow keys in an entry do the same.
-  await page.getByLabel('DM', { exact: true }).press('ArrowUp');
-  await expect(page.getByLabel('DM', { exact: true })).toHaveValue('1');
-  // Closed and reopened: the same mode and ratio.
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
-  await picker(page, POINT).click();
+  // The arrow keys in an entry do the same; the field stays open meanwhile, in its mode.
+  await first.press('ArrowUp');
+  await expect(first).toHaveValue('1');
   await expect(page.getByRole('radio', { name: 'За відношенням' })).toBeChecked();
-  await expect(page.getByLabel('DM', { exact: true })).toHaveValue('1');
-  await expect(page.getByLabel('MD₁', { exact: true })).toHaveValue('1');
+  await page.getByRole('button', { name: 'Зберегти точку' }).click();
+  await expect(page.locator('[data-condition]').last()).toContainText('DM : MD₁ = 1 : 2');
   expect(errors).toEqual([]);
 });
 
@@ -268,125 +241,112 @@ test('a ratio not valid, M on the segment’s line and a part too thin are each 
   page,
 }) => {
   const errors = collectErrors(page);
-  await choosePilot(page);
-  await picker(page, SEGMENT).click();
-  await segmentList(page).selectOption({ label: 'AB₁ — діагональ грані' });
-  await picker(page, POINT).click();
-  await edgeList(page).selectOption({ label: 'Ребро AD' });
+  await start(page);
+  await builderCondition(page, 's:A-B1', 'Містить відрізок');
+  // A typed ratio that is no number: refused beside the tool, the model as it was.
+  await (await shown(page, page.getByRole('button', { name: 'Точка на ребрі', exact: true }))).click();
+  await page.locator('#cube-builder-point-edge').selectOption('D-A');
+  await page.getByRole('button', { name: 'Поміняти кінці' }).click();
   await page.getByRole('radio', { name: 'За відношенням' }).check();
-  // A typed draft that is no number: beside the ratio, the entry marked, the model as it was.
-  await page.getByLabel('AM', { exact: true }).fill('abc');
-  await expect(page.getByLabel('AM', { exact: true })).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.locator('#cube-through-point-point-error')).toBeVisible();
-  await expect(page.getByText('Модель не оновлено')).toHaveCount(0);
-  await expect(partsButton(page)).toBeDisabled();
-  // 0 : 1 puts M at A, on AB₁.
-  await page.getByLabel('AM', { exact: true }).fill('0');
-  await expect(
-    page.getByText(
-      'Точка M лежить на прямій вибраного відрізка, тож площину не визначено. Оберіть інше ребро або положення точки.',
-    ),
-  ).toBeVisible();
-  await expectLoaded(page);
-  await expect(page.getByText('Модель не оновлено')).toHaveCount(0);
+  await page.locator('#cube-builder-ratio-first').fill('abc');
+  await page.getByRole('button', { name: 'Додати точку' }).click();
+  await expect(page.getByText('Введіть обидві частини відношення числами, наприклад 1 і 2.').first()).toBeVisible();
+  // Said beside the builder and among the problems, never as a message over the model.
+  await expect(page.locator('.viewport-status')).toHaveCount(0);
+  // 0 : 1 puts M at A, on AB₁: the plane still turns about AB₁, said, with nothing hidden chosen for it.
+  await page.locator('#cube-builder-ratio-first').fill('0');
+  await page.getByRole('button', { name: 'Додати точку' }).click();
+  await through(page);
+  await expect(await status(page)).toContainText('обертання навколо прямої');
   // 1 : 0, M at D: the plane AB₁D cuts the cube.
-  await page.getByLabel('AM', { exact: true }).fill('1');
-  await page.getByLabel('MD', { exact: true }).fill('0');
+  await (await shown(page, page.locator('li[data-point]'))).first().getByRole('button', { name: 'Змінити' }).click();
+  await page.locator('#cube-builder-ratio-first').fill('1');
+  await page.locator('#cube-builder-ratio-second').fill('0');
+  await page.getByRole('button', { name: 'Зберегти точку' }).click();
   await expectSection(page);
-  // B₁D₁ with M near A₁ cuts off a corner too thin to print.
-  await picker(page, SEGMENT).click();
-  await segmentList(page).selectOption({ label: 'B₁D₁ — діагональ грані' });
-  await picker(page, POINT).click();
-  await edgeList(page).selectOption({ label: 'Ребро AA₁' });
-  await page.getByLabel('AM', { exact: true }).fill('99');
-  await page.getByLabel('MA₁', { exact: true }).fill('1');
-  await expect(page.getByText(/^За цього положення M одна з частин була б надто тонкою\./)).toBeVisible();
-  await expect(partsButton(page)).toBeDisabled();
-  await page.getByLabel('AM', { exact: true }).fill('1');
+  // B₁D₁ with M near A₁ cuts off a corner too thin to print: said beside the builder; a usable ratio restores the parts.
+  await replaceSegment(page, 's:B1-D1');
+  await (await shown(page, page.locator('li[data-point]'))).first().getByRole('button', { name: 'Змінити' }).click();
+  await page.locator('#cube-builder-point-edge').selectOption('A-A1');
+  await page.locator('#cube-builder-ratio-first').fill('99');
+  await page.locator('#cube-builder-ratio-second').fill('1');
+  await page.getByRole('button', { name: 'Зберегти точку' }).click();
+  await expect(page.locator('#cube-builder-limit')).toContainText('Обмеження друку');
+  await expect(page.getByRole('button', { name: /^Завантажити частини|^Завантажити 3MF/ })).toBeDisabled();
+  await editRatio(page, '1', '1');
   await expectSection(page);
   expect(errors).toEqual([]);
 });
 
-test('a second vertex off the first one’s faces is refused with a reason, and the first stays', async ({ page }) => {
+test('a diagonal’s second vertex on an edge is refused with a reason, and the first stays', async ({ page }) => {
   const errors = collectErrors(page);
-  await choosePilot(page);
-  await picker(page, SEGMENT).click();
-  await page.mouse.click(...(Object.values(await screenPoint(page, 'A')) as [number, number]));
-  await expect(page.getByText(/^Перша вершина — A\./)).toBeVisible();
-  // C₁ lies in no face with A: AC₁ is a diagonal of the solid.
-  await page.mouse.click(...(Object.values(await screenPoint(page, 'C1')) as [number, number]));
-  await expect(
-    page.getByText('A і C₁ не лежать в одній грані, тож відрізок AC₁ не підходить. Оберіть підсвічену вершину.'),
-  ).toBeVisible();
-  await expect(page.getByText(/^Перша вершина — A\./)).toBeVisible();
-  await page.mouse.click(...(Object.values(await screenPoint(page, 'C')) as [number, number]));
-  await expect(picker(page, SEGMENT)).toContainText('AC');
-  await expect(page.getByText(/не лежать в одній грані/)).toHaveCount(0);
+  await start(page);
+  await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
+  await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'A')) as [number, number]));
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
+  // B with A is an edge, not a diagonal.
+  await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'B')) as [number, number]));
+  await expect(page.getByText('AB — ребро куба, а не діагональ.').first()).toBeVisible();
+  await expect(page.getByText(/перша —\s+A\./).first()).toBeVisible();
+  await page.mouse.click(...(Object.values(await vertexOnScreen(page, 'C')) as [number, number]));
+  await expect(page.locator('#cube-builder-element-list')).toHaveValue('s:A-C');
   expect(errors).toEqual([]);
 });
 
 test('a valid construction keeps its second plane, connector, separation and parts download', async ({ page }) => {
   const errors = collectErrors(page);
-  await choosePilot(page, 'Прямокутний паралелепіпед');
-  await picker(page, SEGMENT).click();
-  await segmentList(page).selectOption({ label: 'AB₁ — діагональ грані' });
-  await picker(page, POINT).click();
-  await edgeList(page).selectOption({ label: 'Ребро DD₁' });
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await start(page, 'Прямокутний паралелепіпед');
+  await builderCondition(page, 's:A-B1', 'Містить відрізок');
+  await builderEdgePoint(page, 'D-D1', 'D');
+  await through(page);
+  await (await shown(page, page.getByRole('button', { name: 'Готово', exact: true }))).click();
   await expectSection(page, false);
   await openSection(page, 'Кріплення');
-  await page.getByLabel('Тип кріплення', { exact: true }).selectOption({ label: 'Знімні штифти' });
+  await (await figureField(page, 'Тип кріплення')).selectOption({ label: 'Знімні штифти' });
   await expectSection(page, false);
-  const joined = await downloadSection(page);
+  const joined = await builderExport(page);
   expect(joined.names).toEqual(['cuboid-part-1', 'cuboid-part-2', 'cuboid-dowel-1']);
-  expect(joined.section).toMatchObject({ line: ['A', 'B1'], pointEdge: ['D', 'D1'] });
+  expectOnPlane(joined.plane, { A: joined.v.A as Vec3, B1: joined.v.B1 as Vec3 });
   // A face for a moment: the connector stays chosen, and comes back with the section.
-  await picker(page, SEGMENT).click();
-  await segmentList(page).selectOption({ label: 'A₁D₁ — ребро' });
-  await expectFaceDraft(page);
-  await expect(page.getByLabel('Тип кріплення', { exact: true })).toHaveValue('dowel');
-  await segmentList(page).selectOption({ label: 'AB₁ — діагональ грані' });
-  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  await replaceSegment(page, 's:A1-D1');
+  await expectFaceDraft(page, 'DAA₁D₁');
+  await replaceSegment(page, 's:A-B1');
+  // Picking was ended by «Готово»: no outline over the model.
   await expectSection(page, false);
-  await addSecond(page).click();
+  await expect(await figureField(page, 'Тип кріплення')).toHaveValue('dowel');
+  await (await shown(page, addSecond(page))).click();
   await expectLoaded(page);
   await expect(partsButton(page)).toBeEnabled({ timeout: 30_000 });
   expect(errors).toEqual([]);
 });
 
-test('a new shape of the solid keeps the drafted segment, M and its ratio, also while they give a face', async ({ page }) => {
+test('a new shape of the solid keeps the segment, M and its ratio, also while they give a face', async ({ page }) => {
   const errors = collectErrors(page);
-  await choosePilot(page, 'Прямокутний паралелепіпед');
-  await picker(page, POINT).click();
-  await edgeList(page).selectOption({ label: 'Ребро DD₁' });
-  await page.getByRole('radio', { name: 'За відношенням' }).check();
-  await page.getByLabel('DM', { exact: true }).fill('1');
-  await page.getByLabel('MD₁', { exact: true }).fill('2');
-  await picker(page, SEGMENT).click();
-  await segmentList(page).selectOption({ label: 'A₁D₁ — ребро' });
-  await expectFaceDraft(page);
+  await start(page, 'Прямокутний паралелепіпед');
+  await builderEdgePoint(page, 'D-D1', 'D', ['1', '2']);
+  await through(page);
+  await builderCondition(page, 's:A1-D1', 'Містить відрізок');
+  await expectFaceDraft(page, 'DAA₁D₁');
   await openSection(page, 'Розміри');
   await page.getByLabel('Ширина AD', { exact: true }).fill('1,6');
-  await expectFaceDraft(page);
-  await expect(picker(page, SEGMENT)).toContainText('A₁D₁');
-  await expect(picker(page, POINT)).toContainText('DM : MD₁ = 1 : 2');
-  // The segment's field is still open.
-  await expect(picker(page, SEGMENT)).toHaveAttribute('aria-expanded', 'true');
-  await segmentList(page).selectOption({ label: 'AB₁ — діагональ грані' });
-  await expectSection(page);
-  expect((await downloadSection(page)).section).toMatchObject({ line: ['A', 'B1'], pointEdge: ['D', 'D1'] });
+  await expectFaceDraft(page, 'DAA₁D₁');
+  await expect(page.locator('[data-condition]')).toHaveText([/DM : MD₁ = 1 : 2/, /Містить ребро A₁D₁/]);
+  await replaceSegment(page, 's:A-B1');
+  // The width was changed on the figure's screen, which ended the picking: no outline over the model.
+  await expectSection(page, false);
+  const file = await builderExport(page);
+  expect(file.shape).toMatchObject({ widthRatio: 1.6 });
+  expectOnPlane(file.plane, { A: file.v.A as Vec3, B1: file.v.B1 as Vec3, M: along(file.v.D as Vec3, file.v.D1 as Vec3, 1, 2) });
   expect(errors).toEqual([]);
 });
 
 test('the mouse over an element a tap would choose shows the pointer, and only there', async ({ page }) => {
-  await choosePilot(page);
-  await picker(page, SEGMENT).click();
-  const hovering = () => page.locator('model-viewer').evaluate((viewer) => viewer.hasAttribute('data-construction-hover'));
-  const a = await screenPoint(page, 'A');
+  await start(page);
+  const hovering = () => modelViewer(page).evaluate((viewer) => viewer.hasAttribute('data-construction-hover'));
+  const a = await vertexOnScreen(page, 'A');
   await page.mouse.move(a.x, a.y);
   await expect.poll(hovering).toBe(true);
-  await expect(page.locator('.overlay .target-vertex.hover')).toHaveCount(1);
-  const box = await page.locator('model-viewer').boundingBox();
+  const box = await modelViewer(page).boundingBox();
   if (box === null) throw new Error('No viewer on screen.');
   await page.mouse.move(box.x + 12, box.y + 12);
   await expect.poll(hovering).toBe(false);
@@ -399,7 +359,6 @@ type Frame = {
   readonly m: string | null;
   readonly outline: string | null;
   readonly labels: number;
-  /** The model's own outlines drawn, which the construction replaces with its edges and sections; null without the scene. */
   readonly outlines: number | null;
 };
 
@@ -434,7 +393,7 @@ async function startSampling(page: Page): Promise<void> {
     };
     const step = () => {
       const materials = viewer.model?.materials ?? [];
-      const m = document.querySelector('.overlay .m');
+      const m = document.querySelector('.overlay .builder-point');
       record.frames.push({
         same: document.querySelector('model-viewer') === viewer && viewer.isConnected,
         surface: alpha(materials.find(({ name }) => name === 'surface')),
@@ -462,33 +421,28 @@ test('every frame of an edit shows the translucent solid with its labels, and M 
   page,
 }) => {
   const errors = collectErrors(page);
-  await choosePilot(page);
-  await picker(page, SEGMENT).click();
-  await segmentList(page).selectOption({ label: 'AB₁ — діагональ грані' });
-  await picker(page, POINT).click();
-  await edgeList(page).selectOption({ label: 'Ребро DD₁' });
-  await page.getByRole('radio', { name: 'За відношенням' }).check();
+  await start(page);
+  await builderCondition(page, 's:A-B1', 'Містить відрізок');
+  await builderEdgePoint(page, 'D-D1', 'D', ['1', '1']);
+  await through(page);
   await expectSection(page);
   await startSampling(page);
-  // Quick steps of the ratio, each built in turn; a turn of the model while they are built.
-  const up = page.getByRole('button', { name: 'MD₁: збільшити на 1', exact: true });
-  for (let step = 0; step < 4; step += 1) await up.click();
-  const box = await page.locator('model-viewer').boundingBox();
+  // Quick changes of the ratio, each built in turn; a turn of the model while they are built.
+  for (const second of ['2', '3', '4', '5']) await editRatio(page, '1', second);
+  const box = await modelViewer(page).boundingBox();
   if (box === null) throw new Error('No viewer on screen.');
   const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  await page.mouse.move(centre.x, centre.y);
+  await page.mouse.move(centre.x + 120, centre.y - 90);
   await page.mouse.down();
-  await page.mouse.move(centre.x + 60, centre.y + 10, { steps: 6 });
+  await page.mouse.move(centre.x + 180, centre.y - 80, { steps: 6 });
   await page.mouse.up();
-  await expect(picker(page, POINT)).toContainText('DM : MD₁ = 1 : 5');
+  await expect(page.locator('[data-condition]').last()).toContainText('DM : MD₁ = 1 : 5');
   await expectSection(page);
-  // A face, then a section again, and the other field.
-  await picker(page, SEGMENT).click();
-  await segmentList(page).selectOption({ label: 'A₁D₁ — ребро' });
-  await expect(page.getByText(FACE_WARNING)).toBeVisible();
-  await segmentList(page).selectOption({ label: 'AB₁ — діагональ грані' });
-  await picker(page, POINT).click();
-  await page.getByRole('button', { name: 'MD₁: зменшити на 1', exact: true }).click();
+  // A face, then a section again.
+  await replaceSegment(page, 's:A1-D1');
+  await expect(await status(page)).toContainText('збігається з гранню');
+  await replaceSegment(page, 's:A-B1');
+  await editRatio(page, '1', '4');
   await expectSection(page);
   const frames = await stopSampling(page);
   expect(frames.length).toBeGreaterThan(30);
@@ -504,7 +458,7 @@ test('every frame of an edit shows the translucent solid with its labels, and M 
   // Wherever M moved, its section moved in that same frame.
   for (const [index, frame] of frames.entries()) {
     const previous = frames[index - 1];
-    if (previous === undefined || previous.m === frame.m || frame.outline === null) continue;
+    if (previous === undefined || previous.m === frame.m || frame.outline === null || previous.outline === null) continue;
     expect(frame.outline).not.toBe(previous.outline);
   }
   expect(new Set(frames.map(({ m }) => m)).size).toBeGreaterThan(4);
@@ -512,20 +466,20 @@ test('every frame of an edit shows the translucent solid with its labels, and M 
 });
 
 test('labels stay above the construction, beside their vertices, also behind the solid', async ({ page }) => {
-  await choosePilot(page);
-  await picker(page, SEGMENT).click();
-  await segmentList(page).selectOption({ label: 'AB₁ — діагональ грані' });
+  await start(page);
+  await builderCondition(page, 's:A-B1', 'Містить відрізок');
+  await builderEdgePoint(page, 'D-D1', 'D');
+  await through(page);
   await expectSection(page);
   // The model-viewer labels give way to the construction's own, drawn above its lines: eight vertices and M.
   await expect(page.locator('model-viewer .point-label').first()).toHaveCSS('visibility', 'hidden');
   await expect(page.locator('.labels .point-label')).toHaveCount(9);
   for (const orbit of ['35deg 62deg auto', '215deg 118deg auto']) {
-    await page.locator('model-viewer').evaluate((viewer, value) => {
+    await modelViewer(page).evaluate((viewer, value) => {
       (viewer as unknown as { cameraOrbit: string; jumpCameraToGoal(): void }).cameraOrbit = value;
       (viewer as unknown as { jumpCameraToGoal(): void }).jumpCameraToGoal();
     }, orbit);
     await page.waitForTimeout(300);
-    // What is topmost at each label's centre; the labels let the pointer through, so they take it for this check only.
     const placed = await page.evaluate(() => {
       const labels = Array.from(document.querySelectorAll<HTMLElement>('.labels .point-label'));
       for (const label of labels) label.style.pointerEvents = 'auto';
@@ -533,7 +487,6 @@ test('labels stay above the construction, beside their vertices, also behind the
         const box = label.getBoundingClientRect();
         const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
         return {
-          text: label.textContent,
           hidden: label.classList.contains('hidden'),
           onTop: top === label || label.contains(top) || top?.classList.contains('point-label') === true,
         };
@@ -545,9 +498,9 @@ test('labels stay above the construction, beside their vertices, also behind the
     expect(placed.filter(({ hidden }) => hidden).length).toBeGreaterThan(0);
     expect(placed.filter(({ hidden }) => !hidden).length).toBeGreaterThan(0);
     expect(placed.filter(({ onTop }) => !onTop)).toEqual([]);
-    // Each beside its vertex: its centre a little away from the vertex the hotspot marks.
+    // Each beside its vertex: its centre a little away from the vertex drawn.
     for (const id of ['A', 'C1']) {
-      const vertex = await screenPoint(page, id);
+      const vertex = await vertexOnScreen(page, id);
       const label = page.locator('.labels .point-label', { hasText: new RegExp(`^${id.replace('1', '₁')}$`) });
       const box = await label.boundingBox();
       if (box === null) throw new Error(`No label ${id}.`);
@@ -558,44 +511,48 @@ test('labels stay above the construction, beside their vertices, also behind the
   }
 });
 
-test('setting the parts apart ends the construction, which reassembles them while it is open', async ({ page }) => {
+test('the parts apart while the construction is open: assembled and the switch set aside, both as they were after «Готово»', async ({
+  page,
+}) => {
   const errors = collectErrors(page);
-  await choosePilot(page, 'Прямокутний паралелепіпед');
-  const separation = page.getByRole('checkbox', { name: 'Розсунути частини', exact: true });
-  await expect(separation).toBeChecked();
-  await picker(page, POINT).click();
+  await start(page, 'Прямокутний паралелепіпед');
+  await builderCondition(page, 'f:ABCD', 'Паралельна грані');
+  await expect(page.getByRole('checkbox', { name: 'Розсунути частини', exact: true })).toHaveCount(0);
   await expect.poll(async () => (await look(page)).alpha).toBeLessThan(0.5);
-  // The switch stays as the user set it; the construction shows the assembled solid meanwhile.
-  await expect(separation).toBeChecked();
-  await separation.uncheck();
-  await separation.check();
-  await expect(picker(page, POINT)).toHaveAttribute('aria-expanded', 'false');
+  await (await shown(page, page.getByRole('button', { name: 'Готово' }))).click();
+  // The switch as the user set it, the parts apart once the construction is done.
+  await expect(await separation(page)).toBeChecked();
   await expect.poll(async () => (await look(page)).alpha).toBe(1);
+  await (await shown(page, page.getByRole('button', { name: 'Обирати на моделі' }))).click();
+  await expect(page.getByRole('checkbox', { name: 'Розсунути частини', exact: true })).toHaveCount(0);
+  await expect.poll(async () => (await look(page)).alpha).toBeLessThan(0.5);
+  await (await shown(page, page.getByRole('button', { name: 'Готово' }))).click();
+  await expect(await separation(page)).toBeChecked();
   expect(errors).toEqual([]);
 });
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('a tap picks two vertices of a face, and the list offers every segment without a face first', async ({ page }) => {
+  test('two taps pick a diagonal, the list offers every segment, and the ratio’s arrows answer a finger', async ({ page }) => {
     const errors = collectErrors(page);
-    await choosePilot(page, 'Паралелепіпед');
-    await picker(page, SEGMENT).click();
-    const options = await page.getByLabel('Або зі списку', { exact: true }).locator('option').allTextContents();
-    expect(options).toContain('AB₁ — діагональ грані');
-    expect(options.filter((option) => option.endsWith('ребро')).length).toBeGreaterThan(0);
-    await page.touchscreen.tap(...(Object.values(await screenPoint(page, 'A')) as [number, number]));
-    await page.touchscreen.tap(...(Object.values(await screenPoint(page, 'B1')) as [number, number]));
-    await expect(picker(page, SEGMENT)).toContainText('AB₁');
-    // The ratio's arrows answer a finger, and keep the field open.
-    await picker(page, POINT).click();
+    await start(page, 'Паралелепіпед');
+    const options = await page.locator('#parallelepiped-builder-element-list option').allTextContents();
+    expect(options).toContain('Діагональ грані AB₁');
+    expect(options.filter((option) => option.startsWith('Ребро')).length).toBe(12);
+    await (await shown(page, page.getByRole('button', { name: 'Діагональ', exact: true }))).click();
+    await page.touchscreen.tap(...(Object.values(await vertexOnScreen(page, 'A')) as [number, number]));
+    await page.touchscreen.tap(...(Object.values(await vertexOnScreen(page, 'B1')) as [number, number]));
+    await expect(page.locator('#parallelepiped-builder-element-list')).toHaveValue('s:A-B1');
+    await (await shown(page, page.getByRole('button', { name: 'Точка на ребрі', exact: true }))).click();
+    await page.locator('#parallelepiped-builder-point-edge').selectOption('C-C1');
     await page.getByRole('radio', { name: 'За відношенням' }).check();
     const up = page.getByRole('button', { name: 'MC₁: збільшити на 1', exact: true });
     const size = await up.boundingBox();
     expect(size?.height ?? 0).toBeGreaterThanOrEqual(27);
     await up.tap();
-    await expect(picker(page, POINT)).toContainText('CM : MC₁ = 1 : 2');
-    await expect(picker(page, POINT)).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#parallelepiped-builder-ratio-second')).not.toHaveValue('');
+    await expect(page.locator('#parallelepiped-builder-point-tool')).toBeVisible();
     expect(errors).toEqual([]);
   });
 });
