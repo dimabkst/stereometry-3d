@@ -738,7 +738,7 @@ test('V28–V30: a cylinder, a cone and a ball by their own controls', async ({ 
   expect(errors).toEqual([]);
 });
 
-test('V34: what the interface does not offer: lines between arbitrary points, free points of a face, a perpendicular plane through a chosen point, offered since stage 4; skew pairs of any pyramid, since stage 5', async ({
+test('V34: the former gaps: lines between arbitrary points, now auxiliary segments apart from the edges; a perpendicular plane through a chosen point, since stage 4; skew pairs of any pyramid, since stage 5', async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -746,8 +746,8 @@ test('V34: what the interface does not offer: lines between arbitrary points, fr
   const values = (list: Locator) =>
     list.locator('option').evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value).filter(Boolean));
   const isVertexPair = (value: string) => /^[A-HS]1?-[A-HS]1?$/.test(value);
-  // A triangular prism's builder: its segments are its edges and lateral faces' diagonals, between two vertices; a point lies on
-  // an edge, or is a helper's own, never a free point of a face.
+  // A triangular prism's builder: its segments are its edges and lateral faces' diagonals, between two vertices; a line between
+  // any other two points is an auxiliary segment of its own, «Відрізок між точками», never listed as an edge or a diagonal.
   await trianglePrism(page);
   await startBuilder(page);
   const prismValues = await values(page.locator('#prism-builder-element-list'));
@@ -755,6 +755,7 @@ test('V34: what the interface does not offer: lines between arbitrary points, fr
   expect(prismSegments).toHaveLength(15);
   expect(prismSegments.every((value) => isVertexPair(value.slice(2)))).toBe(true);
   await expect(page.getByRole('button', { name: 'Точка на ребрі', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Відрізок між точками', exact: true })).toBeVisible();
   // Since stage 4 a plane perpendicular to a segment may pass through a chosen point: «Перпендикулярна до» and «через».
   await builderCondition(page, 's:A-B', 'Перпендикулярна до нього');
   await builderEdgePoint(page, 'A-B', 'A', ['1', '3']);
@@ -762,11 +763,12 @@ test('V34: what the interface does not offer: lines between arbitrary points, fr
   const normal = await exported(page);
   expectOnPlane(normal.first, { 'AM : MB = 1 : 3': along(normal.v.A as Vec3, normal.v.B as Vec3, 1, 3) });
   // A triangular pyramid's builder: its segments are its six edges, between two vertices; the lines it adds are the helpers' own,
-  // made from named elements, never a line between two arbitrary points.
+  // the auxiliary segment between two points among them.
   await trianglePyramid(page);
   await startBuilder(page);
   const segments = (await values(page.locator('#pyramid-builder-element-list'))).filter((value) => value.startsWith('s:'));
   expect(segments).toEqual(['s:A-B', 's:A-C', 's:A-S', 's:B-C', 's:B-S', 's:C-S']);
+  await expect(page.getByRole('button', { name: 'Відрізок між точками', exact: true })).toBeVisible();
   // Since stage 5 a square pyramid is parallel to any two skew lines too: SA and BC, through the foot H of its height.
   await solid(page, 'Піраміда');
   await entry(page, 'Багатокутник').selectOption({ label: 'Квадрат' });

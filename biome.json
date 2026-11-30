@@ -12,6 +12,7 @@
       "!!**/node_modules",
       "!!**/playwright-report",
       "!!**/test-results",
+      "!!**/coverage",
       "!!**/*.md",
       "!!pnpm-lock.yaml",
       "!!old-*.json"

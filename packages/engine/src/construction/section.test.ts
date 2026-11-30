@@ -62,6 +62,19 @@ describe('the cylinder builder’s planes as the cylinder’s own sections', () 
     });
   }
 
+  it('a right cylinder’s plane parallel to the axis in any direction is the plane at that distance from the axis', () => {
+    const shape = { kind: 'cylinder', heightRatio: 2, offsetRatio: 0 } as const;
+    // At d = r/2 from OO₁, its normal at 40° from +X: whatever the direction, the cut is the one at that distance.
+    const direction = (40 * Math.PI) / 180;
+    const pose: Pose = { normal: [Math.cos(direction), Math.sin(direction), 0], offset: 0.5 };
+    const section = cylinderPlaneSection(shape, pose);
+    expect(section).toMatchObject({ type: 'axis-parallel', offsetPercent: 50, directionDeg: 40 });
+    expectSamePlane(shape, section, pose);
+    const { normal, offset } = enginePlane(shape, section);
+    expect(normal[2]).toBeCloseTo(0, 12);
+    expect(Math.abs(offset)).toBeCloseTo(0.5 * roundDimensionsMm(shape, SCALE).radius, 6);
+  });
+
   it('a plane through a base chord, its axis point beyond OO₁, is still the oblique section of the same plane', () => {
     const shape = { kind: 'cylinder', heightRatio: 2, offsetRatio: 0 } as const;
     // Through the chord y = 0,8 of the lower base at 75° to it: it meets the axis's line far above the upper base.
