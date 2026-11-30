@@ -3,7 +3,7 @@
  * parallelogram (both), one implementation with each family's restriction in the contract. Checked on the base itself, on the
  * solids' volumes, base area·h and base area·h/3, and on a construction cut and exported from a request alone.
  */
-import { modelSpecSchema, type PlaneConstruction } from '@diploma-3d/schema';
+import { modelSpecSchema, type PlaneConstruction } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts } from '../artifacts.ts';
 import { boxVertices } from '../connectors/box.ts';

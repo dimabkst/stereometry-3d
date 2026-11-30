@@ -1,5 +1,5 @@
 /** How the page names a solid's vertices, segments and faces, as a textbook writes them, and its segments' keys. */
-import type { BoxFace, BoxSegment, BoxVertex, PrismTopology } from '@diploma-3d/schema';
+import type { BoxFace, BoxSegment, BoxVertex, PrismTopology } from '@stereometry-3d/schema';
 
 export type SegmentKey = `${BoxVertex}-${BoxVertex}`;
 

@@ -1,4 +1,4 @@
-import type { CylinderShape, PhysicalScale, SharedGeneratrixSection } from '@diploma-3d/schema';
+import type { CylinderShape, PhysicalScale, SharedGeneratrixSection } from '@stereometry-3d/schema';
 import { GeometryError } from '../errors.ts';
 import { cross, dot, length, type Vec3 } from '../mesh.ts';
 import { cosSinDeg } from '../shapes/angle.ts';

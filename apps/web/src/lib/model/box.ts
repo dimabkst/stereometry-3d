@@ -5,7 +5,7 @@ import {
   type DovetailEntrance,
   type ModelSpecInput,
   type ShapeKind,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import { faceName, type SegmentKey, segmentKey, segmentName, segmentOf, vertexName } from './names.ts';
 import type { ConnectorChoice, ParameterChoices, ParameterValues, SectionChoice } from './parameters.ts';
 

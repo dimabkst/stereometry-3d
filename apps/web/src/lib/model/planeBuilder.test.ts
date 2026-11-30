@@ -1,4 +1,4 @@
-import { boxPlane, boxSection, boxVertices } from '@diploma-3d/engine';
+import { boxPlane, boxSection, boxVertices } from '@stereometry-3d/engine';
 import {
   constructedSectionOf,
   constructionSolidOf,
@@ -6,7 +6,7 @@ import {
   numbersOf,
   resolve,
   type Vec,
-} from '@diploma-3d/engine/construction';
+} from '@stereometry-3d/engine/construction';
 import { describe, expect, it } from 'vitest';
 import {
   addCondition,

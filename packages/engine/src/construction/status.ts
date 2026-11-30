@@ -2,7 +2,7 @@
  * What a construction's plane is, in codes for a caller to word: not given yet, conflicting, lying in a face or a base, only
  * touching or missing the solid, one of several, unique, or still free to turn or move.
  */
-import type { BoxFace, ConstructionDiagnostic } from '@diploma-3d/schema';
+import type { BoxFace, ConstructionDiagnostic } from '@stereometry-3d/schema';
 import { type ConstructionState, type EndRef, namedPoints } from './elements.ts';
 import { type Resolution, resolve } from './solve.ts';
 import { length, minus, type Vec } from './vector.ts';

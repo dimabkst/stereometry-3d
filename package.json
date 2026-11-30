@@ -1,5 +1,5 @@
 {
-  "name": "diploma-3d",
+  "name": "stereometry-3d",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -9,9 +9,9 @@
     "pnpm": ">=12.0.0 <13"
   },
   "scripts": {
-    "dev": "pnpm --filter @diploma-3d/web dev",
-    "build": "pnpm --filter @diploma-3d/web build",
-    "preview": "pnpm --filter @diploma-3d/web preview",
+    "dev": "pnpm --filter @stereometry-3d/web dev",
+    "build": "pnpm --filter @stereometry-3d/web build",
+    "preview": "pnpm --filter @stereometry-3d/web preview",
     "typecheck": "tsc --project tsconfig.json && tsc --project packages/schema/tsconfig.json && tsc --project packages/engine/tsconfig.json && svelte-check --tsconfig apps/web/tsconfig.json",
     "lint": "biome check .",
     "format": "biome format --write .",

@@ -1,4 +1,4 @@
-import type { PhysicalScale } from '@diploma-3d/schema';
+import type { PhysicalScale } from '@stereometry-3d/schema';
 import { polygonSize, type Vec2 } from './polygon.ts';
 import { regularPolygonVertices } from './regular-polygon.ts';
 

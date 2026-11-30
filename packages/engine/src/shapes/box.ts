@@ -1,4 +1,4 @@
-import type { CubeShape, CuboidShape, PhysicalScale } from '@diploma-3d/schema';
+import type { CubeShape, CuboidShape, PhysicalScale } from '@stereometry-3d/schema';
 import type { Vec3 } from '../mesh.ts';
 
 export type BoxShape = CubeShape | CuboidShape;

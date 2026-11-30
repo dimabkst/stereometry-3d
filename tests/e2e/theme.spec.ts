@@ -13,7 +13,7 @@ import {
 
 const toggle = (page: Page) => page.getByRole('button', { name: /^(Темна|Світла) тема$/ });
 const themeOf = (page: Page) => page.evaluate(() => document.documentElement.dataset.theme ?? 'light');
-const stored = (page: Page) => page.evaluate(() => localStorage.getItem('diploma-3d.theme'));
+const stored = (page: Page) => page.evaluate(() => localStorage.getItem('stereometry-3d.theme'));
 const background = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 const loaded = (page: Page) =>
   expect(previewViewport(page)).toHaveAttribute('data-preview-status', 'loaded', { timeout: 30_000 });

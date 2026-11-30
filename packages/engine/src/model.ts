@@ -9,7 +9,7 @@ import {
   type SectionType,
   type Shape,
   type ShapeKind,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import type { Manifold } from 'manifold-3d';
 import {
   type BoxCut,

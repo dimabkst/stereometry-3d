@@ -8,7 +8,7 @@
  * - Z is up. A plane is n · X = offset with a unit normal n; as a specification signs it, n points towards +Z, or is kept as it is
  *   where the plane is vertical (`specNormal`).
  */
-import type { BoxVertex, PhysicalScale, PrismTopology, Shape } from '@diploma-3d/schema';
+import type { BoxVertex, PhysicalScale, PrismTopology, Shape } from '@stereometry-3d/schema';
 import { type BoxLikeShape, boxTopologyOf, boxVertices, isBoxShape } from '../connectors/box.ts';
 import { roundAxisAtUnitRadius, roundDimensionsMm } from '../shapes/round.ts';
 import { add, times, type Vec } from './vector.ts';

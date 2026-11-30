@@ -1,4 +1,4 @@
-import { INCLINATION_LIMITS, maxTiltDisplacement, ROUND_OFFSET_LIMITS, TILT_OFFSET_LIMITS } from '@diploma-3d/schema';
+import { INCLINATION_LIMITS, maxTiltDisplacement, ROUND_OFFSET_LIMITS, TILT_OFFSET_LIMITS } from '@stereometry-3d/schema';
 import type { ParameterKey } from './parameters.ts';
 
 /** The solids whose upper base or apex can be displaced horizontally. */

@@ -1,3 +1,4 @@
+import { WebIO } from '@gltf-transform/core';
 import type {
   DovetailConnector,
   DowelConnector,
@@ -5,8 +6,7 @@ import type {
   PlugConnector,
   RoundConnector,
   Section,
-} from '@diploma-3d/schema';
-import { WebIO } from '@gltf-transform/core';
+} from '@stereometry-3d/schema';
 import type { Manifold, Mat4 } from 'manifold-3d';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts } from './artifacts.ts';

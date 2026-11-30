@@ -6,7 +6,7 @@ import {
   planRoundConnectors,
   roundDimensionsMm,
   verticalCylinderSection,
-} from '@diploma-3d/engine';
+} from '@stereometry-3d/engine';
 import { describe, expect, it } from 'vitest';
 import {
   connectorScaleOf,

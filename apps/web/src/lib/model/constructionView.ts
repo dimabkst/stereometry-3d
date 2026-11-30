@@ -12,7 +12,7 @@ import {
   boxVertices,
   roundDimensionsMm,
   toGltfPosition,
-} from '@diploma-3d/engine';
+} from '@stereometry-3d/engine';
 import {
   type BoxFace,
   type BoxSegment,
@@ -23,7 +23,7 @@ import {
   canonicalSegment,
   type PhysicalScale,
   type PrismTopology,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import { type SegmentKey, segmentKey } from './names.ts';
 import type { ReferencePlane } from './planeBuilder.ts';
 import type { BuilderOverlay, HandleId } from './planeBuilderView.ts';

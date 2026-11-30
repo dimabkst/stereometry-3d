@@ -2,8 +2,8 @@
  * An auxiliary segment between any two points, a polyhedron's vertices among them, on any edges, faces or bases: built, changed,
  * refused where its ends coincide or depend on it, and used as an edge is by the conditions and by the points built on it.
  */
-import { constructionSolidOf, isConstructionShape, resolve, type Vec, vertexEnd } from '@diploma-3d/engine/construction';
-import { AXIS_SEGMENT } from '@diploma-3d/schema';
+import { constructionSolidOf, isConstructionShape, resolve, type Vec, vertexEnd } from '@stereometry-3d/engine/construction';
+import { AXIS_SEGMENT } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import {
   addCondition,

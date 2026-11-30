@@ -1,4 +1,4 @@
-import type { PlaneConstruction } from '@diploma-3d/schema';
+import type { PlaneConstruction } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts } from '../artifacts.ts';
 import { InvalidModelSpecError } from '../errors.ts';

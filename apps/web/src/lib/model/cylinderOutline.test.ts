@@ -1,6 +1,6 @@
-import { roundDimensionsMm } from '@diploma-3d/engine';
-import { constructionSolidOf, resolvedState } from '@diploma-3d/engine/construction';
-import type { ConeShape, CylinderShape } from '@diploma-3d/schema';
+import { roundDimensionsMm } from '@stereometry-3d/engine';
+import { constructionSolidOf, resolvedState } from '@stereometry-3d/engine/construction';
+import type { ConeShape, CylinderShape } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import { constructionGeometry } from './constructionView.ts';
 import { addCondition, editNumber, initialBuilder, startBuilder } from './planeBuilder.ts';

@@ -1,4 +1,4 @@
-import { INCLINATION_LIMITS, maxTiltDisplacement } from '@diploma-3d/schema';
+import { INCLINATION_LIMITS, maxTiltDisplacement } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import {
   anglesFromOffsets,

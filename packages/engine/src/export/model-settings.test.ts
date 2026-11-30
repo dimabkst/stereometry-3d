@@ -1,4 +1,4 @@
-import type { ModelSpecInput } from '@diploma-3d/schema';
+import type { ModelSpecInput } from '@stereometry-3d/schema';
 import { strFromU8, unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts } from '../artifacts.ts';
@@ -76,7 +76,7 @@ describe('a plain body entered by its offsets', async () => {
     expect(text).toBe(`${JSON.stringify(json, null, 2)}\n`);
     expect(json.schemaVersion).toBe(2);
     expect(MODEL_SETTINGS_SCHEMA_VERSION).toBe(2);
-    expect(json.application).toEqual({ name: 'diploma-3d', generator: '@diploma-3d/engine', generatorVersion: '0.0.0' });
+    expect(json.application).toEqual({ name: 'stereometry-3d', generator: '@stereometry-3d/engine', generatorVersion: '0.0.0' });
     expect(json.export).toEqual({ kind: 'model' });
     expect(json.units).toEqual({ length: 'mm', angle: 'deg' });
     expect(Object.keys(json)).toEqual(['schemaVersion', 'application', 'export', 'units', 'sourceModel']);

@@ -1,5 +1,5 @@
 <script lang="ts">
-import { THREE_MF_MEDIA_TYPE } from '@diploma-3d/engine';
+import { THREE_MF_MEDIA_TYPE } from '@stereometry-3d/engine';
 import {
   type ConstructionKind,
   type ConstructionShape,
@@ -10,8 +10,8 @@ import {
   resolvedState,
   triangleFaces,
   vertexEnd,
-} from '@diploma-3d/engine/construction';
-import { type BoxSegment, type BoxVertex, type ShapeKind } from '@diploma-3d/schema';
+} from '@stereometry-3d/engine/construction';
+import { type BoxSegment, type BoxVertex, type ShapeKind } from '@stereometry-3d/schema';
 import { untrack } from 'svelte';
 import AppHeader from './lib/components/AppHeader.svelte';
 import Button from './lib/components/Button.svelte';

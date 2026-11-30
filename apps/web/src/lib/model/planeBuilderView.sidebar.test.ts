@@ -2,7 +2,7 @@
  * The builder's panel as the sidebar shows it: each built point as a compact row, «M на AB · AM : MB = 1 : 2»; the open
  * construction's editor and the one left unfinished, each by its catalog name and the element it changes.
  */
-import { constructionSolidOf } from '@diploma-3d/engine/construction';
+import { constructionSolidOf } from '@stereometry-3d/engine/construction';
 import { describe, expect, it } from 'vitest';
 import { addPoint, initialBuilder, startBuilder } from './planeBuilder.ts';
 import { builderPanel, editsElement, initialTools } from './planeBuilderView.ts';

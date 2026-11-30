@@ -1,4 +1,10 @@
-import type { PhysicalScale, PrismShape, RegularPrismShape, TrapezoidPrismShape, TrianglePrismShape } from '@diploma-3d/schema';
+import type {
+  PhysicalScale,
+  PrismShape,
+  RegularPrismShape,
+  TrapezoidPrismShape,
+  TrianglePrismShape,
+} from '@stereometry-3d/schema';
 import { baseVertices } from './base.ts';
 import { type PrismDimensions, type PrismProportions, prismDimensionsMm } from './prism-geometry.ts';
 import { trapezoidLegs } from './trapezoid.ts';

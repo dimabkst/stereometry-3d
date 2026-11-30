@@ -4,7 +4,7 @@ import {
   type ModelSpecInput,
   type PlugConnector,
   type RoundConnector,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import type { Vec3 as KernelVec3, Manifold } from 'manifold-3d';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConnectorUnsuitableError, ConnectorVerificationError } from '../errors.ts';

@@ -1,4 +1,4 @@
-import { type CuboidShape, DEFAULT_LONGEST_DIMENSION_MM, defaultModelSpecs, type ModelSpecInput } from '@diploma-3d/schema';
+import { type CuboidShape, DEFAULT_LONGEST_DIMENSION_MM, defaultModelSpecs, type ModelSpecInput } from '@stereometry-3d/schema';
 import type { Manifold } from 'manifold-3d';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GeometryError, InvalidModelSpecError } from './errors.ts';

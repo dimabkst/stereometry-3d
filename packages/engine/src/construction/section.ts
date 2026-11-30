@@ -5,7 +5,7 @@
  * shared generatrix by their angles. The conversion lives here only, between the construction frame and the millimetres of the
  * export's scale.
  */
-import type { PhysicalScale, Section } from '@diploma-3d/schema';
+import type { PhysicalScale, Section } from '@stereometry-3d/schema';
 import { type BoxLikeShape, boxSection } from '../connectors/box.ts';
 import {
   atLinkedPlane,

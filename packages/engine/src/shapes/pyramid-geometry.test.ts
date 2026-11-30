@@ -1,5 +1,5 @@
-import type { ModelSpecInput, PyramidShape } from '@diploma-3d/schema';
-import { isWithinMinimumInclination, TETRAHEDRON_HEIGHT_RATIO } from '@diploma-3d/schema';
+import type { ModelSpecInput, PyramidShape } from '@stereometry-3d/schema';
+import { isWithinMinimumInclination, TETRAHEDRON_HEIGHT_RATIO } from '@stereometry-3d/schema';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type GeometryKernel, loadGeometryKernel } from '../kernel.ts';
 import {

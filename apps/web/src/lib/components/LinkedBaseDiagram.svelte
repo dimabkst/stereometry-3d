@@ -1,5 +1,5 @@
 <script lang="ts">
-import { LINKED_PREVIEW_COLORS } from '@diploma-3d/engine';
+import { LINKED_PREVIEW_COLORS } from '@stereometry-3d/engine';
 
 /** A point of the base circle seen from above, the radius 1. */
 type LinkedPoint = { readonly x: number; readonly y: number };

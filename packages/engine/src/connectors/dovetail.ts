@@ -1,4 +1,9 @@
-import { DOVETAIL_CLEARANCE_LIMITS, type DovetailConnector, type DovetailEntrance, type PhysicalScale } from '@diploma-3d/schema';
+import {
+  DOVETAIL_CLEARANCE_LIMITS,
+  type DovetailConnector,
+  type DovetailEntrance,
+  type PhysicalScale,
+} from '@stereometry-3d/schema';
 import type { Vec2 as KernelVec2, Vec3 as KernelVec3, Manifold, Mat4 } from 'manifold-3d';
 import { ConnectorVerificationError, GeometryError } from '../errors.ts';
 import type { GeometryKernel } from '../kernel.ts';

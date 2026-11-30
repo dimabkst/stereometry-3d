@@ -131,7 +131,7 @@ export async function createPreviewGlb(
   }
 
   const document = new Document();
-  document.getRoot().getAsset().generator = 'diploma-3d engine';
+  document.getRoot().getAsset().generator = 'stereometry-3d engine';
   const buffer = document.createBuffer();
   const scene = document.createScene('preview');
   const surfaceMaterial = document

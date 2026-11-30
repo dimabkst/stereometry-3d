@@ -2,8 +2,8 @@
  * A polyhedron's section plate in the request and the sidebar: the same switch, thickness and margin as a round solid's, on one
  * plane or on each of two parallel ones, hidden while the section is built on the model.
  */
-import { constructionSolidOf } from '@diploma-3d/engine/construction';
-import type { PlaneConstruction } from '@diploma-3d/schema';
+import { constructionSolidOf } from '@stereometry-3d/engine/construction';
+import type { PlaneConstruction } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import { type ParameterField, type ParameterSection, shapePanel } from '../shapes.ts';
 import {

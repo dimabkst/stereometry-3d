@@ -9,7 +9,7 @@ import {
   type PlugConnector,
   type RoundConnector,
   type Section,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import type { Manifold } from 'manifold-3d';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts } from '../artifacts.ts';

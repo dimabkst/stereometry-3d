@@ -2,7 +2,7 @@
  * The planes a construction's conditions allow, how a plane stands to the solid, and the current plane chosen among them: the
  * state's own where it satisfies the conditions, else the nearest that does.
  */
-import type { BoxFace, ConstructionDiagnostic } from '@diploma-3d/schema';
+import type { BoxFace, ConstructionDiagnostic } from '@stereometry-3d/schema';
 import { type ConstructionState, type Elements, type Pose, requirementOf, type ValidRequirement } from './elements.ts';
 import type { ConstructionSolid } from './solid.ts';
 import {

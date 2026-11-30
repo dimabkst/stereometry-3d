@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { BoxLikeShape, GeneratedModel, VertexLabel } from '@diploma-3d/engine';
+import type { BoxLikeShape, GeneratedModel, VertexLabel } from '@stereometry-3d/engine';
 import { vertexName } from '../model/box.ts';
 import {
   type ConstructionDraft,

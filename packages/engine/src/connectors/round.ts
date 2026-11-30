@@ -1,4 +1,9 @@
-import { type ConnectorProfile, DIAMETRAL_CLEARANCE_LIMITS, type PhysicalScale, type RoundConnector } from '@diploma-3d/schema';
+import {
+  type ConnectorProfile,
+  DIAMETRAL_CLEARANCE_LIMITS,
+  type PhysicalScale,
+  type RoundConnector,
+} from '@stereometry-3d/schema';
 import type { Manifold, Mat4 } from 'manifold-3d';
 import { ConnectorVerificationError } from '../errors.ts';
 import type { GeometryKernel } from '../kernel.ts';

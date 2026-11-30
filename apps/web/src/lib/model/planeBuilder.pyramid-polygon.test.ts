@@ -6,7 +6,7 @@ import {
   segmentsOf,
   triangleFaces,
   type Vec,
-} from '@diploma-3d/engine/construction';
+} from '@stereometry-3d/engine/construction';
 import { describe, expect, it } from 'vitest';
 import {
   addCondition,

@@ -1,7 +1,7 @@
 
 <script lang="ts">
-import { LINKED_PREVIEW_COLORS } from '@diploma-3d/engine';
-import type { BoxVertex } from '@diploma-3d/schema';
+import { LINKED_PREVIEW_COLORS } from '@stereometry-3d/engine';
+import type { BoxVertex } from '@stereometry-3d/schema';
 import { onMount } from 'svelte';
 import { vertexName } from '../model/box.ts';
 import {

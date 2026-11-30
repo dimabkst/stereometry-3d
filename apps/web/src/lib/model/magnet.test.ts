@@ -1,5 +1,5 @@
-import { buildModelArtifacts, loadGeometryKernel, MODEL_SETTINGS_PATH } from '@diploma-3d/engine';
-import type { ShapeKind } from '@diploma-3d/schema';
+import { buildModelArtifacts, loadGeometryKernel, MODEL_SETTINGS_PATH } from '@stereometry-3d/engine';
+import type { ShapeKind } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import { readThreeMfPart } from '../../../../../packages/engine/src/export/three-mf.test-helper.ts';
 import { type DisclosureGroup, type ParameterField, shapePanel } from '../shapes.ts';

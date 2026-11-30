@@ -1,5 +1,5 @@
 <script lang="ts">
-import { GLB_MEDIA_TYPE, type VertexLabel } from '@diploma-3d/engine';
+import { GLB_MEDIA_TYPE, type VertexLabel } from '@stereometry-3d/engine';
 import { onMount, untrack } from 'svelte';
 import { CONSTRUCTION_HOVER_ATTRIBUTE, type ConstructionPick, type ConstructionView } from '../model/constructionView.ts';
 import type { Theme } from '../model/theme.ts';

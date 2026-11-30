@@ -1,6 +1,6 @@
-import type { BallShape, Connector, DovetailConnector, DowelConnector, PlugConnector } from '@diploma-3d/schema';
-import { DEFAULT_DOVETAIL } from '@diploma-3d/schema';
 import { WebIO } from '@gltf-transform/core';
+import type { BallShape, Connector, DovetailConnector, DowelConnector, PlugConnector } from '@stereometry-3d/schema';
+import { DEFAULT_DOVETAIL } from '@stereometry-3d/schema';
 import type { Vec3 as KernelVec3, Manifold } from 'manifold-3d';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts, previewSeparation } from '../artifacts.ts';

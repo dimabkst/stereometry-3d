@@ -3,7 +3,7 @@ import { safeLocalStorage } from './storage.ts';
 export type Theme = 'light' | 'dark';
 
 /** The other browser setting of the editor, beside the print size: the chosen theme, for every shape. index.html reads it too. */
-export const THEME_STORAGE_KEY = 'diploma-3d.theme';
+export const THEME_STORAGE_KEY = 'stereometry-3d.theme';
 
 /** Light unless dark was chosen here before, whatever the system's theme. */
 export const DEFAULT_THEME: Theme = 'light';

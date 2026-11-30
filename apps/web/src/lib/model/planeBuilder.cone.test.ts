@@ -1,4 +1,4 @@
-import { cutOfSection, planeOfSection, roundDimensionsMm, solidCut } from '@diploma-3d/engine';
+import { cutOfSection, planeOfSection, roundDimensionsMm, solidCut } from '@stereometry-3d/engine';
 import {
   conePlaneSection,
   constructedSectionOf,
@@ -9,9 +9,9 @@ import {
   resolve,
   secondPoseOf,
   type Vec,
-} from '@diploma-3d/engine/construction';
-import type { ConeShape, Section } from '@diploma-3d/schema';
-import { SOLID_POINTS } from '@diploma-3d/schema';
+} from '@stereometry-3d/engine/construction';
+import type { ConeShape, Section } from '@stereometry-3d/schema';
+import { SOLID_POINTS } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import {
   addCondition,

@@ -1,4 +1,4 @@
-import type { ConeShape, CylinderShape, PhysicalScale } from '@diploma-3d/schema';
+import type { ConeShape, CylinderShape, PhysicalScale } from '@stereometry-3d/schema';
 import type { Manifold } from 'manifold-3d';
 import type { GeometryKernel } from '../kernel.ts';
 import type { Vec3 } from '../mesh.ts';

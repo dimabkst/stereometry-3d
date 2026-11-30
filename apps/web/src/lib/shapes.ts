@@ -5,7 +5,7 @@ import {
   type TrapezoidKind,
   TWIST_STEPS_MM,
   trapezoidKind,
-} from '@diploma-3d/engine';
+} from '@stereometry-3d/engine';
 import {
   BASE_ANGLE_LIMITS,
   BASE_SHIFT_LIMITS,
@@ -30,7 +30,7 @@ import {
   type ShapeKind,
   TWIST_AXIAL_CLEARANCE_LIMITS,
   TWIST_CLEARANCE_LIMITS,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import { formatDecimal, type StepRange } from './decimal.ts';
 import { type BoxSolid, isBoxSolid } from './model/box.ts';
 import {

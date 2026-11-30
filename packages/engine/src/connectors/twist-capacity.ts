@@ -1,4 +1,4 @@
-import type { PhysicalScale, TwistConnector } from '@diploma-3d/schema';
+import type { PhysicalScale, TwistConnector } from '@stereometry-3d/schema';
 import { bisect, type Interval } from './bounds.ts';
 import { type ParallelCylinderSection, type SectionedShape, type SolidCut, satisfies, solidCut } from './frame.ts';
 import { type TwistDimensions, type TwistIssue, twistChecks, twistDimensions, twistSupported } from './twist.ts';

@@ -18,7 +18,7 @@ import {
   type RatioProblem,
   type ReferencePlane,
   SOLID_POINTS,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import { axisOf, type ConstructionSolid, roundRadius } from './solid.ts';
 import { add, cross, DEG, dot, EPSILON, length, middle, minus, perpendicularTo, times, unit, type Vec } from './vector.ts';
 

@@ -7,7 +7,7 @@ import {
   type DowelConnector,
   type PlugConnector,
   type RoundConnector,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import { type GeometryKernel, loadGeometryKernel } from '../kernel.ts';
 import { generateModel } from '../model.ts';

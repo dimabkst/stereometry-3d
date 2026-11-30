@@ -1,4 +1,4 @@
-import { linkedCylinder } from '@diploma-3d/engine';
+import { linkedCylinder } from '@stereometry-3d/engine';
 import {
   constructionSolidOf,
   contactOf,
@@ -9,8 +9,8 @@ import {
   sharedGeneratrixFields,
   shownPosition,
   type Vec,
-} from '@diploma-3d/engine/construction';
-import { AXIS_SEGMENT, SOLID_POINTS } from '@diploma-3d/schema';
+} from '@stereometry-3d/engine/construction';
+import { AXIS_SEGMENT, SOLID_POINTS } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import {
   activeView,

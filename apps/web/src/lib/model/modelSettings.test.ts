@@ -1,4 +1,4 @@
-import { buildModelArtifacts, loadGeometryKernel, MODEL_SETTINGS_PATH } from '@diploma-3d/engine';
+import { buildModelArtifacts, loadGeometryKernel, MODEL_SETTINGS_PATH } from '@stereometry-3d/engine';
 import { describe, expect, it } from 'vitest';
 import { readThreeMfPart } from '../../../../../packages/engine/src/export/three-mf.test-helper.ts';
 import { initialParameterChoices, initialParameterTexts, resolveModelRequest } from './parameters.ts';

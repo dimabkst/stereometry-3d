@@ -1,4 +1,9 @@
-import { MAX_LONGEST_DIMENSION_MM, MIN_LONGEST_DIMENSION_MM, type ModelSpecInput, type PhysicalScale } from '@diploma-3d/schema';
+import {
+  MAX_LONGEST_DIMENSION_MM,
+  MIN_LONGEST_DIMENSION_MM,
+  type ModelSpecInput,
+  type PhysicalScale,
+} from '@stereometry-3d/schema';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { InvalidModelSpecError } from '../errors.ts';
 import { type GeometryKernel, loadGeometryKernel } from '../kernel.ts';

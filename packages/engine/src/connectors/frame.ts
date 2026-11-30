@@ -10,7 +10,7 @@ import {
   SECTION_PLATE_THICKNESS_LIMITS,
   SECTION_POSITION_LIMITS,
   type Section,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import type { Manifold, Mat4 } from 'manifold-3d';
 import { GeometryError } from '../errors.ts';
 import { cross, dot, length, type Vec3 } from '../mesh.ts';

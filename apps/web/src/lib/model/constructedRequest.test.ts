@@ -1,5 +1,5 @@
-import { resolveConstruction } from '@diploma-3d/engine/construction';
-import type { PlaneConstruction } from '@diploma-3d/schema';
+import { resolveConstruction } from '@stereometry-3d/engine/construction';
+import type { PlaneConstruction } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import {
   commitConnectorEdit,

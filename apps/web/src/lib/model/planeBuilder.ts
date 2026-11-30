@@ -1,7 +1,7 @@
 /**
  * The section builder as the page keeps it: the construction, which the engine resolves, with what is chosen, typed and said
  * beside it. Every geometric answer — the solid's elements, the helpers, the conditions' planes, the freedom left, the numbers —
- * is the engine's (`@diploma-3d/engine/construction`); this module names points, keeps drafts and words the engine's codes.
+ * is the engine's (`@stereometry-3d/engine/construction`); this module names points, keeps drafts and words the engine's codes.
  */
 import {
   addLinkedSection as addEngineLinkedSection,
@@ -57,7 +57,7 @@ import {
   translateSecond as translateEngineSecond,
   updateSection,
   type Vec,
-} from '@diploma-3d/engine/construction';
+} from '@stereometry-3d/engine/construction';
 import {
   type BoxFace,
   type BoxVertex,
@@ -72,7 +72,7 @@ import {
   type ReferencePlane,
   type Relation,
   SOLID_POINTS,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import { formatDecimal, parseDecimal } from '../decimal.ts';
 import { segmentName, vertexName } from './names.ts';
 

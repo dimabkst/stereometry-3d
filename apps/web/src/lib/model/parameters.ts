@@ -62,8 +62,8 @@ import {
   twistFeasibility,
   twistSupported,
   verticalOffsetLimitPercent,
-} from '@diploma-3d/engine';
-import { resolveConstruction, isConstructionShape as takesConstruction } from '@diploma-3d/engine/construction';
+} from '@stereometry-3d/engine';
+import { resolveConstruction, isConstructionShape as takesConstruction } from '@stereometry-3d/engine/construction';
 import {
   apexRatioSchema,
   BALL_OFFSET_LIMITS,
@@ -131,7 +131,7 @@ import {
   TWIST_AXIAL_CLEARANCE_LIMITS,
   TWIST_CLEARANCE_LIMITS,
   type TwistConnector,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import { formatDecimal, formatSteppedDecimal, halfSumDecimal, parseDecimal } from '../decimal.ts';
 import {
   BOX_CHOICE_FIELDS,

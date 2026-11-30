@@ -1,5 +1,5 @@
-import { DEFAULT_MAGNET, type ModelSpecInput, type Section } from '@diploma-3d/schema';
 import { WebIO } from '@gltf-transform/core';
+import { DEFAULT_MAGNET, type ModelSpecInput, type Section } from '@stereometry-3d/schema';
 import type { Manifold } from 'manifold-3d';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts } from './artifacts.ts';

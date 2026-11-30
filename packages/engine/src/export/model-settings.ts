@@ -1,4 +1,4 @@
-import type { Connector, PhysicalScale, Shape } from '@diploma-3d/schema';
+import type { Connector, PhysicalScale, Shape } from '@stereometry-3d/schema';
 import enginePackage from '../../package.json' with { type: 'json' };
 import type { DovetailPlan } from '../connectors/dovetail.ts';
 import type { MagnetPlan } from '../connectors/magnet.ts';
@@ -306,7 +306,7 @@ export function modelSettingsDocument(model: GeneratedModel, kind: ExportKind, i
   const parts = exportedParts(model, kind);
   return {
     schemaVersion: MODEL_SETTINGS_SCHEMA_VERSION,
-    application: { name: 'diploma-3d', generator: enginePackage.name, generatorVersion: enginePackage.version },
+    application: { name: 'stereometry-3d', generator: enginePackage.name, generatorVersion: enginePackage.version },
     export: { kind },
     units: { length: 'mm', angle: 'deg' },
     sourceModel: {

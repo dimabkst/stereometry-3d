@@ -17,7 +17,7 @@ import {
   shown,
 } from './helpers.ts';
 
-const STORAGE_KEY = 'diploma-3d.print-size-mm';
+const STORAGE_KEY = 'stereometry-3d.print-size-mm';
 const sizeField = (page: Page) => page.getByLabel('Найбільший габарит', { exact: true });
 const resetButton = (page: Page) => page.getByRole('button', { name: 'Скинути параметри фігури', exact: true });
 const entry = (page: Page, label: string) => shown(page, page.getByLabel(label, { exact: true }));

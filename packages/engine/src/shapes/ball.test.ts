@@ -1,4 +1,4 @@
-import type { ModelSpecInput } from '@diploma-3d/schema';
+import type { ModelSpecInput } from '@stereometry-3d/schema';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { InvalidModelSpecError } from '../errors.ts';
 import { type GeometryKernel, loadGeometryKernel } from '../kernel.ts';

@@ -1,4 +1,4 @@
-import { type PhysicalScale, type PyramidShape, TETRAHEDRON_HEIGHT_RATIO, type TetrahedronShape } from '@diploma-3d/schema';
+import { type PhysicalScale, type PyramidShape, TETRAHEDRON_HEIGHT_RATIO, type TetrahedronShape } from '@stereometry-3d/schema';
 import { type BaseSides, baseSidesMm, baseVertices } from './base.ts';
 import { type PyramidDimensions, type PyramidProportions, pyramidDimensionsMm } from './pyramid-geometry.ts';
 

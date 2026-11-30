@@ -1,5 +1,5 @@
-import { DEFAULT_MAGNET, type ModelSpecInput, type Section } from '@diploma-3d/schema';
 import { WebIO } from '@gltf-transform/core';
+import { DEFAULT_MAGNET, type ModelSpecInput, type Section } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts } from './artifacts.ts';
 import { type BoxLikeShape, boxPlateSection, boxPlateThicknessRange } from './connectors/box.ts';

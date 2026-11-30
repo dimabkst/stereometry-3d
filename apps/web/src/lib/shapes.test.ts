@@ -1,5 +1,5 @@
-import { boxVertices } from '@diploma-3d/engine';
-import type { BoxVertex, ShapeKind } from '@diploma-3d/schema';
+import { boxVertices } from '@stereometry-3d/engine';
+import type { BoxVertex, ShapeKind } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import {
   initialParameterChoices,

@@ -1,4 +1,4 @@
-import { DEFAULT_TWIST, modelSpecSchema, TWIST_CLEARANCE_LIMITS, type TwistConnector } from '@diploma-3d/schema';
+import { DEFAULT_TWIST, modelSpecSchema, TWIST_CLEARANCE_LIMITS, type TwistConnector } from '@stereometry-3d/schema';
 import type { Manifold } from 'manifold-3d';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildModelArtifacts } from '../artifacts.ts';

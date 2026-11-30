@@ -1,4 +1,4 @@
-import type { BoxVertex, ModelSpecInput } from '@diploma-3d/schema';
+import type { BoxVertex, ModelSpecInput } from '@stereometry-3d/schema';
 import { boxPolyhedron, boxVertices, isBoxShape, topologyOf } from './connectors/box.ts';
 import { obliqueAxes } from './connectors/frame.ts';
 import { dowelLength, type RoundConnectorPlan } from './connectors/round.ts';

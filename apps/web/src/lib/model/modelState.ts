@@ -5,7 +5,7 @@ import {
   InvalidModelSpecError,
   KernelInitializationError,
   type ModelArtifacts,
-} from '@diploma-3d/engine';
+} from '@stereometry-3d/engine';
 
 /**
  * Only `ready` artifacts may be downloaded. While a replacement is generated or the parameters are invalid, the

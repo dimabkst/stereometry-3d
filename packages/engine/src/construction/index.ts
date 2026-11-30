@@ -9,7 +9,7 @@ import {
   type PlaneConstruction,
   planeConstructionSchema,
   type Section,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import {
   type ConstructionState,
   draftOf,

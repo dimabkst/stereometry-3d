@@ -1,4 +1,4 @@
-import type { CylinderShape, Section } from '@diploma-3d/schema';
+import type { CylinderShape, Section } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import { atSecondPlane, cutOfSection, planeOfSection, solidCut } from '../connectors/frame.ts';
 import { roundDimensionsMm } from '../shapes/round.ts';

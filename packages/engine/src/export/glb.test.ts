@@ -1,5 +1,5 @@
-import { defaultModelSpecs, type ModelSpecInput } from '@diploma-3d/schema';
 import { type Accessor, type Document, type Primitive, WebIO } from '@gltf-transform/core';
+import { defaultModelSpecs, type ModelSpecInput } from '@stereometry-3d/schema';
 import { strFromU8 } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { GeometryError } from '../errors.ts';

@@ -4,7 +4,7 @@ import {
   GeometryError,
   InfeasibleGeometryError,
   InvalidModelSpecError,
-} from '@diploma-3d/engine';
+} from '@stereometry-3d/engine';
 import { describe, expect, it } from 'vitest';
 import { describeModelError } from './modelState.ts';
 

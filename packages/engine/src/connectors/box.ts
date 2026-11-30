@@ -17,7 +17,7 @@ import {
   SECTION_POSITION_LIMITS,
   type Shape,
   type TetrahedronShape,
-} from '@diploma-3d/schema';
+} from '@stereometry-3d/schema';
 import { GeometryError } from '../errors.ts';
 import { cross, dot, length, type Vec3 } from '../mesh.ts';
 import { boxEdgeLengthsMm } from '../shapes/box.ts';

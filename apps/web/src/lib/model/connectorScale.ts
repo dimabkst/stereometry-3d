@@ -8,8 +8,8 @@ import {
   roundDimensionsMm,
   type SectionedShape,
   solidCut,
-} from '@diploma-3d/engine';
-import type { PhysicalScale, Section, ShapeKind } from '@diploma-3d/schema';
+} from '@stereometry-3d/engine';
+import type { PhysicalScale, Section, ShapeKind } from '@stereometry-3d/schema';
 import { formatDecimal, formatSteppedDecimal, parseDecimal, type StepRange } from '../decimal.ts';
 import { BOX_SOLIDS, type BoxSolid, boxShapeOf, isBoxSolid } from './box.ts';
 import type { ParameterChoices, ParameterValues } from './parameters.ts';

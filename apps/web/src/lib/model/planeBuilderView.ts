@@ -25,8 +25,8 @@ import {
   shownPosition,
   triangleFaces,
   vertexEnd,
-} from '@diploma-3d/engine/construction';
-import { AXIS_SEGMENT, type BoxFace, type BoxVertex, SOLID_POINTS } from '@diploma-3d/schema';
+} from '@stereometry-3d/engine/construction';
+import { AXIS_SEGMENT, type BoxFace, type BoxVertex, SOLID_POINTS } from '@stereometry-3d/schema';
 import { formatDecimal, parseDecimal } from '../decimal.ts';
 import { segmentName, vertexName } from './names.ts';
 import {

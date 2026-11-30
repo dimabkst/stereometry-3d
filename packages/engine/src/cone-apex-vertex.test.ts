@@ -1,4 +1,4 @@
-import type { ModelSpecInput } from '@diploma-3d/schema';
+import type { ModelSpecInput } from '@stereometry-3d/schema';
 import { describe, expect, it } from 'vitest';
 import { buildModelArtifacts } from './artifacts.ts';
 import { readThreeMf } from './export/three-mf.test-helper.ts';
